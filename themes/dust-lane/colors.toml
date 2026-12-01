@@ -1,0 +1,27 @@
+# Dust lane, for the Galactic year: the dark dust between a spiral's arms, a
+# violet-black over which starlight is the text. Hydrogen-alpha pink, the glow
+# of the nebulae where stars are born, is the accent; the blue of young
+# clusters and the gold of the old bulge are among its hues.
+mode = "dark"
+
+# The windows, what is set into them (fields, code), and the stage behind them.
+background = "#281e26"
+dark_background = "#1f161e"
+darker_background = "#160f15"
+lighter_background = "#342832"
+
+# Text, and titles where it reads stronger.
+foreground = "#d9d1d8"
+bright_foreground = "#f1eaf0"
+
+# Primary buttons and what is chosen: hydrogen-alpha pink.
+accent = "#e58cb7"
+
+# Ok, warning, danger and information; with cyan and magenta they also tell
+# categories apart.
+green = "#7ccfa7"
+yellow = "#e8c270"
+red = "#e47d6d"
+blue = "#81aded"
+cyan = "#74cad7"
+magenta = "#e58cb7"

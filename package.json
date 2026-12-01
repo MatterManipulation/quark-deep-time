@@ -1,0 +1,28 @@
+{
+  "name": "deep-time",
+  "version": "0.7.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "matter-quark check",
+    "test": "matter-quark test",
+    "check": "biome check .",
+    "validate": "npm run typecheck && npm test && npm run check"
+  },
+  "devEngines": {
+    "packageManager": {
+      "name": "npm",
+      "version": ">=12",
+      "onFail": "error"
+    }
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.6"
+  },
+  "allowScripts": {
+    "esbuild": true,
+    "fsevents": false,
+    "koffi": false
+  }
+}

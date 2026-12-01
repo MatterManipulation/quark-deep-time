@@ -1,0 +1,28 @@
+# Old light, for Andromeda: the light we see from it left two and a half
+# million years ago, the furthest thing the eye can see. Its ground is the warm
+# near-black of the dust between its arms; its accent the gold of the old stars
+# in its core. Its hues are the galaxy's own: the rust of its dust lanes, the
+# blue of its arms' young clusters, the pink of the nebulae strung along them.
+mode = "dark"
+
+# The windows, what is set into them (fields, code), and the stage behind them.
+background = "#271f19"
+dark_background = "#1e1712"
+darker_background = "#150f0c"
+lighter_background = "#342a24"
+
+# Text, and titles where it reads stronger.
+foreground = "#ded6cc"
+bright_foreground = "#f3eee6"
+
+# Primary buttons and what is chosen: the gold of Andromeda's core.
+accent = "#e8b45e"
+
+# Ok, warning, danger and information; with cyan and magenta they also tell
+# categories apart.
+green = "#82d2a8"
+yellow = "#ebcf7a"
+red = "#e37f65"
+blue = "#76afee"
+cyan = "#75cad9"
+magenta = "#e987b3"

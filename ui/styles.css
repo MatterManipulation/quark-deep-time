@@ -1,0 +1,10 @@
+/* Each background's canvases hold art pixels, scaled up sharp. */
+.deep-time-stage {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+.deep-time-stage > * {
+  position: absolute;
+  image-rendering: pixelated;
+}

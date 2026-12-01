@@ -1,0 +1,29 @@
+# Dark flow: the unknown our galaxies flow toward. The Great Attractor
+# hides behind our own galaxy's dust, seen only in light the eye can't see,
+# and what it is no one knows; "dark flow" is the name given to a claimed
+# drift of galaxy clusters toward something beyond what we can ever see.
+# Its ground is a murky olive-black you can't quite place; its accent an
+# ultraviolet glow, the colour of the rivers that pour into the unknown.
+mode = "dark"
+
+# The windows, what is set into them (fields, code), and the stage behind them.
+background = "#202012"
+dark_background = "#18180b"
+darker_background = "#101005"
+lighter_background = "#2d2d1c"
+
+# Text, and titles where it reads stronger.
+foreground = "#dad8cc"
+bright_foreground = "#f0efe7"
+
+# Primary buttons and what is chosen: ultraviolet.
+accent = "#b987fc"
+
+# Ok, warning, danger and information; with cyan and magenta they also tell
+# categories apart.
+green = "#89d298"
+yellow = "#edce79"
+red = "#e97871"
+blue = "#7aaeef"
+cyan = "#71d0d5"
+magenta = "#dd8acb"
