@@ -1,7 +1,9 @@
 // A phone's stage is small, and held upright tall and narrow: each picture is
 // whole there and composed for it.
 import { expect, test } from "vitest";
-import { collisionTime, sceneAt } from "../ui/andromeda-model.ts";
+import { PIXEL as FINE } from "../ui/andromeda-art.ts";
+import { collisionTime } from "../ui/andromeda-model.ts";
+import { RADIUS, viewAt } from "../ui/andromeda-view.ts";
 import { createGalaxy, SUN_TAG, viewOf } from "../ui/galaxy-art.ts";
 import { inks } from "../ui/galaxy-paint.ts";
 import { paintText } from "../ui/glyphs.ts";
@@ -19,6 +21,10 @@ const PHONES = [
   [780, 360],
 ] as const;
 const sized = PHONES.map(([w, h]) => [`${w} × ${h}`, w / PIXEL, Math.ceil(h / PIXEL)] as const);
+/** The same in Andromeda's finer pixels. */
+const fine = PHONES.map(
+  ([w, h]) => [`${w} × ${h}`, Math.ceil(w / FINE), Math.ceil(h / FINE)] as const,
+);
 const upright = sized.filter(([, width, height]) => height > width);
 
 test.each(upright)(
@@ -63,27 +69,22 @@ test.each(sized)("%s: the Sun's tag never covers the Galaxy's heart", (_, width,
   }
 });
 
-test.each(sized)("%s: Andromeda starts large enough to read as a galaxy", (_, width, height) => {
-  const { field, andromeda } = sceneAt(0);
-  const stage = stageOf(width, height);
-  const long = 2 * (andromeda.halfLength / field) * stage.unit;
-  expect(long).toBeGreaterThan(Math.min(width, height) * 0.3);
+test.each(fine)("%s: Andromeda starts large enough to read as a galaxy", (_, width, height) => {
+  const long = 2 * RADIUS * viewAt(0).m31.scale * stageOf(width, height, FINE).unit;
+  expect(long).toBeGreaterThan(Math.min(width, height) * 0.6);
 });
 
-test.each(sized)(
+test.each(fine)(
   "%s: both galaxies' cores stay on the stage from pass to merger",
   (_, width, height) => {
-    const stage = stageOf(width, height);
+    const stage = stageOf(width, height, FINE);
     for (let hour = 0; hour < 24; hour += 0.1) {
-      const scene = sceneAt(collisionTime(STARTED + hour * HOUR, STARTED));
-      const cores = [
-        scene.andromeda,
-        ...(scene.milkyWay.core.glow > 0.3 ? [scene.milkyWay.core] : []),
-      ];
-      for (const core of cores) {
-        const [x, y] = onStage(stage, core.x / scene.field, core.y / scene.field);
-        const room = Math.min(x, y, width - x, height - y);
-        expect(room, `${hour.toFixed(1)} h`).toBeGreaterThan(12);
+      const time = collisionTime(STARTED + hour * HOUR, STARTED);
+      const { m31, milkyWay } = viewAt(time);
+      // Ours shows as a galaxy once we have been flung out of it.
+      for (const core of time > 4.1 ? [m31, milkyWay] : [m31]) {
+        const [x, y] = onStage(stage, core.x, core.y);
+        expect(Math.min(x, y, width - x, height - y), `${hour.toFixed(1)} h`).toBeGreaterThan(10);
       }
     }
   },

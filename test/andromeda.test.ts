@@ -1,15 +1,21 @@
 import { expect, test } from "vitest";
-import { createAndromeda, PIXEL } from "../ui/andromeda-art.ts";
+import { type Andromeda, createAndromeda, PIXEL } from "../ui/andromeda-art.ts";
+import { drawDust, type Lying } from "../ui/andromeda-late.ts";
+import { collisionLabel, collisionTime, expansion, sceneAt } from "../ui/andromeda-model.ts";
+import { makePlate } from "../ui/andromeda-paint.ts";
+import { DWARF, dwarfAt } from "../ui/andromeda-stream.ts";
 import {
-  collisionLabel,
-  collisionTime,
-  distance,
-  expansion,
-  FAR,
-  field,
-  halfLength,
-  sceneAt,
-} from "../ui/andromeda-model.ts";
+  finish,
+  GALAXIES,
+  middleOf,
+  onward,
+  shellsAt,
+  starsOf,
+  TIDE,
+  TRIANGULUM,
+  triangulum,
+} from "../ui/andromeda-tide.ts";
+import { gap, RADIUS, TODAY, viewAt } from "../ui/andromeda-view.ts";
 import { tokyoNight } from "./fixtures/palettes.ts";
 
 /** Matter's clock: a step every 125 ms. */
@@ -47,41 +53,81 @@ test("the corner says in words how far ahead it stands", () => {
   expect(collisionLabel(12.04)).toBe("In 12 billion years");
 });
 
-test("Andromeda closes in to its first pass, 31 kpc off in 3.9 billion years, and falls back to merge", () => {
-  expect(distance(0)).toBeCloseTo(770);
-  for (let t = 0.1; t <= 3.87; t += 0.1) expect(distance(t)).toBeLessThan(distance(t - 0.1));
-  expect(distance(3.87)).toBeCloseTo(31);
-  // They swing out again, then fall together for good.
-  expect(distance(4.7)).toBeGreaterThan(100);
-  expect(distance(5.87)).toBeLessThan(15);
-  // Today it spans about three degrees of sky, six full Moons.
-  expect(2 * halfLength(0)).toBeGreaterThan(2.8);
-  expect(2 * halfLength(0)).toBeLessThan(3.4);
+test("Andromeda closes in to its first pass, 31 kpc off in 3.9 billion years, swings out, and falls back to merge", () => {
+  expect(gap(0)).toBeCloseTo(770);
+  for (let t = 0.1; t <= 3.85; t += 0.05) expect(gap(t)).toBeLessThan(gap(t - 0.05));
+  let [least, when] = [Number.POSITIVE_INFINITY, 0];
+  for (let t = 3.5; t < 4.2; t += 0.01) if (gap(t) < least) [least, when] = [gap(t), t];
+  expect(when).toBeCloseTo(3.87, 1);
+  expect(least).toBeGreaterThan(29);
+  expect(least).toBeLessThan(33);
+  expect(gap(4.6)).toBeGreaterThan(100);
+  expect(gap(6)).toBeLessThan(1);
 });
 
-test("Andromeda starts small and far, centred, and grows only as it really would until it fills the stage", () => {
-  const across = (t: number) => sceneAt(t).andromeda.halfLength / field(t);
-  expect(across(0)).toBeCloseTo(FAR);
-  // While it is far the patch of sky holds still, so its size on the stage
-  // follows its true size on the sky.
-  for (const t of [1, 2, 3])
-    expect(across(t) / across(0)).toBeCloseTo(halfLength(t) / halfLength(0), 1);
-  let last = 0;
-  for (let t = 0; t <= 3.75; t += 0.05) {
-    const scene = sceneAt(t);
-    expect(scene.andromeda.x).toBe(0);
-    expect(scene.andromeda.y).toBe(0);
-    expect(across(t)).toBeGreaterThan(last);
-    last = across(t);
+/** How much of the stage's half width Andromeda's bright disc spans to one side. */
+const across = (t: number) => RADIUS * viewAt(t).m31.scale;
+
+test("Andromeda grows only as it really would, centred, until it fills the stage", () => {
+  expect(across(0)).toBeCloseTo(TODAY, 1);
+  for (const t of [0.5, 1, 2]) expect(across(t) / across(0)).toBeCloseTo(gap(0) / gap(t), 1);
+  for (let t = 0.05; t <= 3.75; t += 0.05) {
+    const { m31 } = viewAt(t);
+    expect([m31.x, m31.y]).toEqual([0, 0]);
+    expect(across(t)).toBeGreaterThan(across(t - 0.05));
   }
-  // It fills the stage just before the pass, its ends past the sides.
-  expect(across(3.5)).toBeLessThan(1);
-  expect(across(3.7)).toBeGreaterThan(1);
+  // Its ends are past the sides just before the pass.
+  expect(across(3.7)).toBeGreaterThan(1.2);
 });
 
-test("as the two galaxies fall together it never outgrows the view, so the merger stays in sight", () => {
-  for (let t = 4.8; t <= 6; t += 0.1)
-    expect(sceneAt(t).andromeda.halfLength / field(t)).toBeLessThan(0.8);
+/** How far each star of a sheet is from `middle`, in kiloparsecs. */
+const outs = (at: Float32Array, [x, y, z]: readonly [number, number, number]) =>
+  Array.from({ length: at.length / 3 }, (_, i) =>
+    Math.hypot(
+      (at[i * 3] as number) - x,
+      (at[i * 3 + 1] as number) - y,
+      (at[i * 3 + 2] as number) - z,
+    ),
+  );
+
+test("the pass draws each disc's rim out into tails and leaves its heart whole", () => {
+  for (const galaxy of GALAXIES) {
+    const stars = starsOf(galaxy);
+    const outsAt = (time: number) =>
+      outs(finish(onward(stars, TIDE, time)).at, middleOf(galaxy.which, time));
+    const share = (list: number[], held: (out: number) => boolean) =>
+      list.filter(held).length / list.length;
+    const [before, after] = [outsAt(3.42), outsAt(4.2)];
+    expect(share(before, (out) => out > 1.5 * galaxy.reach)).toBeLessThan(0.01);
+    expect(share(after, (out) => out > 1.5 * galaxy.reach)).toBeGreaterThan(0.04);
+    expect(share(after, (out) => out < 0.7 * galaxy.reach)).toBeGreaterThan(0.5);
+  }
+});
+
+test("shells form on one side and then the other, and each moves outward as the stars that reach it swing wider", () => {
+  const early = shellsAt(3);
+  expect(early.length).toBeGreaterThan(3);
+  early.forEach(({ side }, k) => {
+    if (k > 0) expect(side).toBe(-(early[k - 1]?.side ?? 0));
+  });
+  const later = new Map(shellsAt(3.3).map(({ half, radius }) => [half, radius]));
+  const kept = early.filter(({ half }) => later.has(half));
+  expect(kept.length).toBeGreaterThan(2);
+  for (const { half, radius } of kept) expect(later.get(half)).toBeGreaterThan(radius);
+});
+
+test("Triangulum's stars stay with the new galaxy, and many turn back at one distance: a shell", () => {
+  const { released, stars } = TRIANGULUM;
+  const start = triangulum(released);
+  const far = outs(finish(onward(start, released, 8.7)).at, [0, 0, 0]);
+  expect(far.filter((out) => out < 60).length).toBeGreaterThan(0.99 * stars);
+  // The fullest ring of 2 kpc beyond 20 holds far more than an even spread would give it.
+  const rings = Array.from(
+    { length: 20 },
+    (_, k) => far.filter((out) => out >= 20 + 2 * k && out < 22 + 2 * k).length,
+  );
+  const beyond = rings.reduce((sum, ring) => sum + ring, 0);
+  expect(Math.max(...rings)).toBeGreaterThan((3 * beyond) / rings.length);
 });
 
 test("distant galaxies draw away as the universe expands, Andromeda's group apart", () => {
@@ -92,25 +138,80 @@ test("distant galaxies draw away as the universe expands, Andromeda's group apar
   for (let t = 1; t <= 24; t++) expect(expansion(t)).toBeGreaterThan(expansion(t - 1));
 });
 
-test("the final merger tangles, settles into a dust lane that thins but stays, and Triangulum comes in after", () => {
-  expect(sceneAt(5.75).merger.chaos).toBeCloseTo(1);
-  expect(sceneAt(8).merger.chaos).toBe(0);
-  expect(sceneAt(5.5).merger.lane).toBe(0);
-  expect(sceneAt(6.6).merger.lane).toBeCloseTo(1);
-  for (let t = 8; t <= 24; t++)
-    expect(sceneAt(t).merger.lane).toBeLessThan(sceneAt(t - 1).merger.lane);
-  expect(sceneAt(24).merger.lane).toBeGreaterThan(0);
-  expect(sceneAt(7).triangulum.presence).toBe(0);
-  expect(sceneAt(9).triangulum.presence).toBeGreaterThan(0.9);
-  expect(sceneAt(14.5).triangulum.stretch).toBeCloseTo(1);
+test("the final merger tangles, and leaves one ageing galaxy whose dust settles into a small flat disc and is gone by midnight", () => {
+  expect(sceneAt(5.75).chaos).toBeCloseTo(1);
+  expect(sceneAt(8).chaos).toBe(0);
+  expect(sceneAt(5.5).lane).toBe(0);
+  expect(sceneAt(6.9).lane).toBeCloseTo(1);
+  // A warped band at first, as wide as Centaurus A's.
+  expect(sceneAt(7.8).settled).toBe(0);
+  for (let t = 8.5; t <= 22; t += 0.5) {
+    const [before, now] = [sceneAt(t - 0.5), sceneAt(t)];
+    expect(now.dusty).toBeLessThan(before.dusty);
+    expect(now.lane).toBeLessThan(before.lane);
+    expect(now.settled).toBeGreaterThanOrEqual(before.settled);
+  }
+  expect(sceneAt(13).settled).toBe(1);
+  expect(sceneAt(17).dusty).toBeLessThan(sceneAt(7.8).dusty / 3);
+  expect(sceneAt(23).lane).toBe(0);
+  expect(sceneAt(8).glow).toBeCloseTo(1);
+  expect(sceneAt(20).age).toBeGreaterThan(sceneAt(8).age);
 });
 
-test("after the merger one elliptical stands in the middle and only ages", () => {
-  const merged = sceneAt(8);
-  expect(merged.andromeda.presence).toBe(0);
-  expect(merged.milkyWay.core.glow).toBe(0);
-  expect(merged.elliptical.glow).toBeCloseTo(1);
-  expect(sceneAt(20).age).toBeGreaterThan(sceneAt(8).age);
+test("the last dwarf comes in whole, and its stars end as a stream all the way round the galaxy", () => {
+  /** How many of its stars lie in each twelfth of the way round, as we see it. */
+  const around = (time: number) => {
+    const { right, up } = viewAt(time);
+    const { at } = finish(dwarfAt(time));
+    const twelfths = new Array<number>(12).fill(0);
+    for (let i = 0; i < at.length; i += 3) {
+      const on = (axis: readonly [number, number, number]) =>
+        axis.reduce((sum, value, k) => sum + value * (at[i + k] as number), 0);
+      const turn = Math.atan2(on(up), on(right)) / (2 * Math.PI) + 0.5;
+      const twelfth = Math.min(11, Math.floor(turn * 12));
+      twelfths[twelfth] = (twelfths[twelfth] as number) + 1;
+    }
+    return twelfths;
+  };
+  expect(around(DWARF.from + 0.2).filter((many) => many > 0).length).toBeLessThan(3);
+  for (const many of around(20)) expect(many).toBeGreaterThan(DWARF.stars / 200);
+  // None is lost: they all stay with the galaxy that took them in.
+  const far = outs(finish(dwarfAt(23.8)).at, [0, 0, 0]);
+  expect(Math.max(...far)).toBeLessThan(90);
+});
+
+test("two skies working out the dwarf's stars at once do not disturb each other", () => {
+  const alone = finish(dwarfAt(16)).at;
+  // From before either, so both have steps to take, one of them to another time.
+  finish(dwarfAt(12));
+  const [one, other] = [dwarfAt(16), dwarfAt(14)];
+  one.next();
+  finish(other);
+  expect(finish(one).at).toEqual(alone);
+});
+
+test("from noon to midnight the new galaxy stays as bright as it was, and no two hours look alike", () => {
+  const started = new Date(2026, 9, 22, 0).getTime();
+  const size = { width: 288, height: 180, titleRowEnd: 0, tickMs: TICK_MS, compact: true };
+  const sky = createAndromeda({ ...size, palette: tokyoNight, started });
+  const seen = (hour: number) => {
+    sky.draw(Math.floor((started + hour * HOUR) / TICK_MS), true);
+    return sky.pixels.data.slice();
+  };
+  const light = (data: Uint8ClampedArray) => data.reduce((sum, value) => sum + value, 0);
+  const noon = light(seen(12));
+  let last = seen(13);
+  for (const hour of [15, 17, 19, 21, 23]) {
+    const now = seen(hour);
+    expect(light(now), `${hour} h`).toBeGreaterThan(0.97 * noon);
+    // Enough of the picture has changed by more than its grain.
+    let changed = 0;
+    for (let i = 0; i < now.length; i += 4)
+      if ([0, 1, 2].some((k) => Math.abs((now[i + k] as number) - (last[i + k] as number)) > 8))
+        changed++;
+    expect(changed, `${hour} h`).toBeGreaterThan(0.02 * (now.length / 4));
+    last = now;
+  }
 });
 
 test("today's sky has its brightest glow at Andromeda's heart, mid-stage, and a quiet title row", () => {
@@ -122,11 +223,79 @@ test("today's sky has its brightest glow at Andromeda's heart, mid-stage, and a 
     const at = (y * width + x) * 4;
     return (data[at] as number) + (data[at + 1] as number) + (data[at + 2] as number);
   };
-  // The nine pixels round the middle outshine the stage's average a long way.
+  // The nine pixels round the middle outshine the stage's average, sky glow and all.
   let heart = 0;
   for (let dy = -4; dy <= 4; dy += 4)
     for (let dx = -4; dx <= 4; dx += 4) heart += brightness(width / 2 + dx, height / 2 + dy);
   let all = 0;
   for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) all += brightness(x, y);
-  expect(heart / 9).toBeGreaterThan((4 * all) / (width * height));
+  expect(heart / 9).toBeGreaterThan((1.7 * all) / (width * height));
+});
+
+test("after the clock jumps, as when the computer wakes, the sky is soon the one for then", () => {
+  const started = new Date(2026, 9, 22, 0).getTime();
+  const size = { ...STAGE, width: 240, height: 200, palette: tokyoNight, started };
+  const [woken, fresh, today] = [size, size, size].map(createAndromeda) as [
+    Andromeda,
+    Andromeda,
+    Andromeda,
+  ];
+  const later = Math.floor((started + 9 * HOUR) / TICK_MS);
+  for (const sky of [woken, today]) sky.draw(Math.floor(started / TICK_MS));
+  // A minute and a half on.
+  for (let tick = 0; tick < 720; tick++) woken.draw(later + tick);
+  fresh.draw(later + 719);
+  /** How far two skies are from each other, on average, of 255: two a round apart
+   * are themselves apart, for the loose stars move on. */
+  const apart = (a: Andromeda, b: Andromeda) => {
+    let sum = 0;
+    for (let at = 0; at < a.pixels.data.length; at++)
+      sum += Math.abs((a.pixels.data[at] as number) - (b.pixels.data[at] as number));
+    return sum / a.pixels.data.length;
+  };
+  expect(apart(woken, fresh)).toBeLessThan(apart(today, fresh) / 3);
+});
+
+test("a sky in another theme or size shows nothing until it is whole, so the last one can stay", () => {
+  const started = new Date(2026, 9, 22, 0).getTime();
+  const sky = createAndromeda({ ...STAGE, palette: tokyoNight, started, replaces: true });
+  const from = Math.floor((started + 5.5 * HOUR) / TICK_MS);
+  let tick = 0;
+  while (!sky.draw(from + tick)) {
+    tick++;
+    expect(tick).toBeLessThan(400);
+  }
+  expect(tick).toBeGreaterThan(0);
+  // And then it is there everywhere.
+  const { data } = sky.pixels;
+  for (let at = 3; at < data.length; at += 4)
+    if (data[at] !== 255) throw new Error(`still clear at ${at}`);
+});
+
+test("the new galaxy's dust lies across its heart, first as a wide band and then as a small tilted disc", () => {
+  const lain = (reach: number, settled: number) => {
+    const [width, height] = [200, 120];
+    const plate = makePlate(width * height);
+    const lying: Lying = {
+      x: 100,
+      y: 60,
+      scale: 6,
+      a: [1, 0, 0],
+      b: [0, 0.4, -0.917],
+      n: [0, 0.917, 0.4],
+    };
+    finish(drawDust(plate, width, height, lying, { reach, settled, dust: 1, born: 0 }));
+    const [rows, columns] = [new Set<number>(), new Set<number>()];
+    plate.dust.forEach((dust, at) => {
+      if (dust < 0.15) return;
+      rows.add(Math.floor(at / width));
+      columns.add(at % width);
+    });
+    return { wide: columns.size, high: rows.size };
+  };
+  const [band, disc] = [lain(12, 0), lain(3.5, 1)];
+  expect(band.wide).toBeGreaterThan(80);
+  expect(disc.wide).toBeGreaterThan(15);
+  expect(disc.wide).toBeLessThan(band.wide / 2);
+  expect(disc.wide).toBeGreaterThan(1.5 * disc.high);
 });

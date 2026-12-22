@@ -1,0 +1,545 @@
+import { pixelArt } from "@matter/ui";
+import { type Disc, makeDisc } from "./andromeda-disc.ts";
+import { makeGlow } from "./andromeda-glow.ts";
+import { drawDust, drawShells, type Lying } from "./andromeda-late.ts";
+import type { Light } from "./andromeda-light.ts";
+import { expansion, sceneAt } from "./andromeda-model.ts";
+import {
+  develop,
+  drawBand,
+  drawDisc,
+  drawKnots,
+  drawNebulae,
+  makePlate,
+  type Swarm,
+} from "./andromeda-paint.ts";
+import { CROSS, farAway, farGalaxies, makeSky } from "./andromeda-sky.ts";
+import { DWARF, dwarfAt, streamShows } from "./andromeda-stream.ts";
+import {
+  cross,
+  GALAXIES,
+  type Galaxy,
+  middleOf,
+  onward,
+  type Sheet,
+  type Stars,
+  shellsAt,
+  starsOf,
+  TIDE,
+  TRIANGULUM,
+  triangulum,
+  type Vector,
+} from "./andromeda-tide.ts";
+import { tornAt } from "./andromeda-torn.ts";
+import { type Place, RADIUS, viewAt } from "./andromeda-view.ts";
+import { smooth } from "./noise.ts";
+import { onStage, type Stage } from "./stage.ts";
+
+const { hash } = pixelArt;
+type Work<T> = Generator<void, T>;
+/** What a galaxy's disc turns once in, in billions of years: ten times slower
+ * than it would, so nothing on the stage hurries. */
+const TURNS = 2.2;
+/** From when to when the two old hearts are lost in the new galaxy's own. */
+const LOST = [9, 12] as const;
+
+// Made when first needed, in small parts, and kept: they are the same in every
+// theme and at every size.
+let andromeda: Disc | undefined;
+
+/** The time between two sheets worked out; between them a star moves straight. */
+const KEY = 0.024;
+const timeOf = (key: number) => TIDE + key * KEY;
+const sheets = new Map<string, Sheet>();
+/** The `key`th sheet of a kind: `start` makes one from nothing where it can,
+ * and the rest are each worked out from the one before. */
+function* sheetAt(
+  which: string,
+  key: number,
+  start: (key: number) => Work<Sheet> | Sheet | undefined,
+): Work<Sheet> {
+  let from = key;
+  let sheet = sheets.get(`${which} ${from}`);
+  if (sheet) return sheet;
+  while (!sheet) {
+    const work = start(from);
+    if (work) sheet = "at" in work ? work : yield* work;
+    else sheet = sheets.get(`${which} ${--from}`);
+  }
+  if (from < key) sheet = yield* onward(sheet, timeOf(from), timeOf(key));
+  sheets.set(`${which} ${key}`, sheet);
+  // Only the two on either side of now are needed, and time only goes on.
+  for (const name of sheets.keys())
+    if (name.startsWith(which) && name !== `${which} ${key}` && name !== `${which} ${key - 1}`)
+      sheets.delete(name);
+  return sheet;
+}
+
+const bornStars = new Map<string, Stars>();
+function born(galaxy: Galaxy): Stars {
+  const stars = bornStars.get(galaxy.which) ?? starsOf(galaxy);
+  bornStars.set(galaxy.which, stars);
+  return stars;
+}
+/** Of how many of the dwarf's stars one is seen by itself. */
+const GRAIN = 40;
+/** Of how many of the cold stars one is a whole cluster. */
+const CLUSTERS = 37;
+const EVEN = { lane: 0, clump: 1, alight: 0 } as const;
+const see = (v: Vector, w: Vector) => v[0] * w[0] + v[1] * w[1] + v[2] * w[2];
+
+/** A painter of the whole sky at one time, on a stage in a theme. */
+export function framer(width: number, height: number, stage: Stage, light: Light) {
+  const sky = makeSky(width, height, stage, light);
+  const far = farGalaxies(width, height);
+  const plate = makePlate(width * height);
+  /** How far apart space has drawn the far galaxies, as they were last laid. */
+  let grown = 0;
+  /** Newborn stars' places in this frame. */
+  let nurseries: [number, number][] = [];
+
+  /** A round swarm of old stars at `place`, about a disc whose axes are `a` and `n`. */
+  const swarmAt = (
+    place: Place,
+    a: Vector,
+    n: Vector,
+    flat: number,
+    view: ReturnType<typeof viewAt>,
+    lit: Swarm["light"],
+  ): Swarm => {
+    const [x, y] = onStage(stage, place.x, place.y);
+    const [ax, ay] = onStage({ ...stage, cx: 0, cy: 0 }, see(a, view.right), see(a, view.up));
+    const [nx, ny] = onStage(
+      { ...stage, cx: 0, cy: 0, unit: 1 },
+      see(n, view.right),
+      see(n, view.up),
+    );
+    const nz = see(n, view.toward);
+    const steep = Math.abs(nz) < 0.06 ? 0.06 * Math.sign(nz || 1) : nz;
+    return {
+      x,
+      y,
+      size: place.scale * stage.unit,
+      flat,
+      angle: Math.atan2(ay, ax),
+      light: lit,
+      slopeX: -nx / steep,
+      slopeY: -ny / steep,
+    };
+  };
+
+  /** A direction as the stage sees it: across, down and toward us. */
+  const seenBy = (view: ReturnType<typeof viewAt>, v: Vector): Vector => {
+    const [across, down] = onStage(
+      { ...stage, cx: 0, cy: 0, unit: 1 },
+      see(v, view.right),
+      see(v, view.up),
+    );
+    return [across, down, see(v, view.toward)];
+  };
+
+  /** A galaxy's disc as it lies on the stage. */
+  const lyingOf = (
+    { which, plane: { a, b, n } }: Galaxy,
+    view: ReturnType<typeof viewAt>,
+  ): Lying => {
+    const { x, y, scale } = view[which];
+    const [cx, cy] = onStage(stage, x, y);
+    return {
+      x: cx,
+      y: cy,
+      scale: scale * stage.unit,
+      a: seenBy(view, a),
+      b: seenBy(view, b),
+      n: seenBy(view, n),
+    };
+  };
+
+  const stars = makeGlow(width, height);
+  /** Both galaxies' loose stars, once the pass has begun to draw them out. */
+  function* drawStars(time: number, view: ReturnType<typeof viewAt>): Work<void> {
+    const shown = smooth(3.9, 4.06, time) * (1 - smooth(7.5, 9, time));
+    if (shown === 0) return;
+    stars.clear();
+    const { unit } = stage;
+    const { right, up } = view;
+    const key = (time - TIDE) / KEY;
+    const [from, by] = [Math.floor(key), key % 1];
+    const { chaos, starburst: burst } = sceneAt(time);
+    const discs: Lying[] = [];
+    const clusters: [number, number, number][] = [];
+    for (const galaxy of GALAXIES) {
+      const { which } = galaxy;
+      const own = born(galaxy);
+      const start = (n: number) => (n === 0 ? own : undefined);
+      const [a, b] = [
+        (yield* sheetAt(which, from, start)).at,
+        (yield* sheetAt(which, from + 1, start)).at,
+      ];
+      const place = view[which];
+      const [ma, mb] = [middleOf(which, timeOf(from)), middleOf(which, timeOf(from + 1))];
+      const m = [0, 1, 2].map(
+        (k) => (ma[k] as number) * (1 - by) + (mb[k] as number) * by,
+      ) as unknown as Vector;
+      const [ox, oy] = onStage(stage, place.x, place.y);
+      const size = place.scale * unit;
+      discs.push(lyingOf(galaxy, view));
+      for (let star = 0, i = 0; star < own.weight.length; star++, i += 3) {
+        const x = (a[i] as number) * (1 - by) + (b[i] as number) * by - m[0];
+        const y = (a[i + 1] as number) * (1 - by) + (b[i + 1] as number) * by - m[1];
+        const z = (a[i + 2] as number) * (1 - by) + (b[i + 2] as number) * by - m[2];
+        const across = (x * right[0] + y * right[1] + z * right[2]) * size;
+        const over = (x * up[0] + y * up[1] + z * up[2]) * size;
+        const px = Math.floor(stage.turned ? ox - over : ox + across);
+        const py = Math.floor(stage.turned ? oy - across : oy - over);
+        if (px < 0 || py < 0 || px >= width || py >= height) continue;
+        stars.add(py * width + px, own.weight[star] as number, star >= own.cold);
+        if (star >= own.cold && star % CLUSTERS === 0) clusters.push([px, py, star]);
+        if (star % 24000 === 0) yield;
+      }
+    }
+    const { old, cold } = yield* stars.spread(14 + 90 * smooth(5.8, 6.8, time));
+    const area = (view.half / unit) ** -2;
+    // The gas settles into the new heart, and no more blue stars are born in the rest.
+    const torn = 1 - smooth(5.7, 6.7, time);
+    const fresh = 1 - 0.75 * smooth(5.6, 7, time);
+    for (let y = 0, i = 0; y < height; y++) {
+      for (let x = 0; x < width; x++, i++) {
+        const o = (old[i] as number) * area;
+        if (o === 0) continue;
+        const c = ((cold[i] as number) * area) / 0.0022;
+        const { lane, clump, alight } =
+          c > 0.03 && torn > 0 ? tornAt(discs, x + 0.5, y + 0.5) : EVEN;
+        const young = (0.72 + 0.45 * burst) * fresh * c ** 0.68;
+        plate.old[i] = (plate.old[i] as number) + shown * 0.5 * (o / 0.0057) ** 0.8;
+        plate.young[i] = (plate.young[i] as number) + shown * young * (1 + (clump - 1) * torn);
+        // Where they are being born their gas is alight.
+        plate.gas[i] =
+          (plate.gas[i] as number) +
+          shown * torn * (0.9 + burst + 1.4 * chaos) * Math.min(1, 2 * c ** 1.6) * alight;
+        plate.dust[i] =
+          (plate.dust[i] as number) +
+          shown * Math.min(1.5, c) * torn * (0.08 + (0.8 + 0.6 * chaos) * lane);
+      }
+      if (y % 6 === 5) yield;
+    }
+    // Clusters of newborn stars, and here and there the gas they light.
+    for (const [x, y, star] of clusters) {
+      const i = y * width + x;
+      const c = ((cold[i] as number) * area) / 0.0022;
+      const bright =
+        shown *
+        fresh *
+        Math.min(1.6, 0.12 * (1 - 0.995 * hash(star, 3)) ** -0.6) *
+        smooth(0.05, 0.5, c);
+      const alight = hash(star, 5) < 0.55 * burst;
+      if (bright * burst > 0.3) nurseries.push([x, y]);
+      const into = alight ? plate.gas : plate.young;
+      const strong = alight ? 1.8 * bright : bright;
+      const put = (at: number, by: number) => {
+        if (at >= 0 && at < into.length) into[at] = (into[at] as number) + by;
+      };
+      put(i, strong);
+      if (bright < 0.4) continue;
+      for (const [dx, dy] of CROSS)
+        if (x + dx >= 0 && x + dx < width) put(i + dx + dy * width, 0.22 * strong);
+    }
+    yield;
+  }
+
+  /** One of the two galaxies: its disc, as far as the tide has let it be, and its heart. */
+  function* drawGalaxy(
+    galaxy: Galaxy,
+    time: number,
+    view: ReturnType<typeof viewAt>,
+    swarms: Swarm[],
+  ): Work<void> {
+    const { which, reach } = galaxy;
+    const ours = which === "milkyWay";
+    const place = view[which];
+    const { a, n } = galaxy.plane;
+    if (!ours && time < 4.06) {
+      andromeda ??= yield* makeDisc();
+      const lying = lyingOf(galaxy, view);
+      const turned = time / TURNS;
+      const show = 1 - smooth(3.9, 4.06, time);
+      const burst = sceneAt(time).starburst;
+      yield* drawDisc(plate, width, height, andromeda, lying, reach, turned, {
+        old: show,
+        young: show * 1.2 * (1 + 0.8 * burst),
+        gas: show * (1.1 + 1.3 * burst),
+        dust: show,
+      });
+      nurseries.push(
+        ...drawKnots(
+          plate,
+          width,
+          height,
+          andromeda,
+          lying,
+          reach,
+          turned,
+          0.55 + 0.5 * burst,
+          show,
+          Math.min(1.5, (place.scale * stage.unit) / 11),
+        ),
+      );
+      yield;
+    }
+    const shown =
+      (ours ? smooth(3.92, 4.12, time) : 1) *
+      (1 - 0.8 * smooth(5.7, 6.4, time)) *
+      (1 - smooth(...LOST, time));
+    if (shown === 0) return;
+    const heart = (ours ? 0.7 : 1) * shown;
+    swarms.push(
+      swarmAt(
+        place,
+        a,
+        n,
+        0.78,
+        view,
+        (r) =>
+          heart *
+          (1.5 * Math.exp(-r / 0.7) +
+            0.95 * Math.exp(-r / 2.2) +
+            0.4 * Math.exp(-r / 4.6) +
+            0.009 * Math.exp(-r / 14)),
+      ),
+    );
+    const beside = ours ? 0 : 1 - smooth(3.7, 4, time);
+    if (beside === 0) return;
+    const near = (x: number, y: number): Place => ({
+      x: place.x + (x * RADIUS * place.scale) / 1.56,
+      y: place.y + (y * RADIUS * place.scale) / 1.56,
+      scale: place.scale,
+    });
+    swarms.push(
+      swarmAt(
+        near(-0.36, 0.2),
+        a,
+        n,
+        0.9,
+        view,
+        (r) => beside * (1.1 * Math.exp(-r / 0.35) + 0.3 * Math.exp(-r / 0.9)),
+      ),
+      swarmAt(
+        near(0.42, -0.46),
+        a,
+        n,
+        0.55,
+        view,
+        (r) => beside * (0.3 * Math.exp(-r / 0.6) + 0.17 * Math.exp(-r / 1.6)),
+      ),
+    );
+  }
+
+  /** The one galaxy the two become, the gas about its heart, and Triangulum's fall. */
+  function* drawOne(time: number, view: ReturnType<typeof viewAt>, swarms: Swarm[]): Work<void> {
+    const { glow, lane, settled, dusty, age, gathered } = sceneAt(time);
+    const [x, y] = onStage(stage, 0, 0);
+    const { unit } = stage;
+    const scale = 1 / view.half;
+    const seen = (v: Vector) => seenBy(view, v);
+    const dust = dustPlane(settled);
+    if (glow > 0)
+      swarms.push(
+        swarmAt(
+          { x: 0, y: 0, scale },
+          TRIANGULUM.toward,
+          dust.n,
+          0.8 - 0.08 * Math.min(1, gathered),
+          view,
+          (r) => glow * elliptical(r) + gathered * outskirts(r),
+        ),
+      );
+    if (lane > 0)
+      yield* drawDust(
+        plate,
+        width,
+        height,
+        { x, y, scale: scale * unit, a: seen(dust.a), b: seen(dust.b), n: seen(dust.n) },
+        {
+          reach: dusty,
+          settled,
+          dust: 0.95 * lane ** 0.6 * (1 + 0.4 * settled),
+          born: lane * (1 - age),
+        },
+      );
+    const since = time - TRIANGULUM.released;
+    if (since < 0.66) return;
+    const [ax, ay] = seen(TRIANGULUM.toward);
+    const long = Math.hypot(ax, ay);
+    const strength = 1.05 * smooth(0.66, 1.5, since) * (1 - 0.92 * smooth(4.5, 11.5, since));
+    const shells = shellsAt(since)
+      .filter(({ half }) => half < 3 || hash(half, 17) < RICH / half)
+      .map((shell) => ({
+        ...shell,
+        radius: shell.radius * scale * unit,
+        bright: shell.bright * strength,
+      }))
+      .filter(({ bright }) => bright > 0.02);
+    yield* drawShells(plate, width, height, { x, y, along: [ax / long, ay / long] }, shells);
+  }
+
+  /** Triangulum itself, falling in and drawn out, until its shells have formed. */
+  function* drawTriangulum(time: number, view: ReturnType<typeof viewAt>): Work<void> {
+    if (time < TRIANGULUM.from || time > 8.8) return;
+    const start = Math.ceil((TRIANGULUM.released - TIDE) / KEY - 1e-6);
+    const key = (time - TIDE) / KEY;
+    const [from, by] = [Math.floor(key), key % 1];
+    const free = (n: number) => (n <= start ? triangulum(TRIANGULUM.released) : undefined);
+    const alone = key < start ? triangulum(time).at : undefined;
+    const [a, b] = alone
+      ? [alone, alone]
+      : [(yield* sheetAt("m33", from, free)).at, (yield* sheetAt("m33", from + 1, free)).at];
+    stars.clear();
+    const { right, up, half } = view;
+    for (let i = 0; i < a.length; i += 3) {
+      const at = (k: number) => (a[i + k] as number) * (1 - by) + (b[i + k] as number) * by;
+      const p: Vector = [at(0), at(1), at(2)];
+      const [px, py] = onStage(stage, see(p, right) / half, see(p, up) / half);
+      if (px >= 0 && py >= 0 && px < width && py < height)
+        stars.add(Math.floor(py) * width + Math.floor(px), 1, true);
+    }
+    yield;
+    const { cold } = yield* stars.spread(14);
+    const each =
+      ((2.2 * 400) / TRIANGULUM.stars) * (stage.unit / 288) ** -2 * (1 - smooth(7.9, 8.8, time));
+    for (let i = 0; i < cold.length; i++)
+      plate.stream[i] = (plate.stream[i] as number) + 0.9 * ((cold[i] as number) * each) ** 0.75;
+    yield;
+  }
+
+  /** The dwarf that falls in last, and the stream it is drawn out into. */
+  function* drawDwarf(time: number, view: ReturnType<typeof viewAt>, swarms: Swarm[]): Work<void> {
+    const shows = streamShows(time);
+    if (shows === 0) return;
+    const { at, held, whole, middle } = yield* dwarfAt(time);
+    stars.clear();
+    const { right, up, half } = view;
+    const place = (i: number) => {
+      const p: Vector = [at[i] as number, at[i + 1] as number, at[i + 2] as number];
+      const [px, py] = onStage(stage, see(p, right) / half, see(p, up) / half);
+      const isSeen = px >= 0 && py >= 0 && px < width && py < height;
+      return isSeen ? Math.floor(py) * width + Math.floor(px) : -1;
+    };
+    for (let star = 0; star < DWARF.stars; star++) {
+      const pixel = held(star) ? -1 : place(star * 3);
+      if (pixel >= 0) stars.add(pixel, 1, true);
+    }
+    yield;
+    const { cold } = yield* stars.spread(30, stage.small ? 3 : 5);
+    const each = ((stage.small ? 700 : 2600) / DWARF.stars) * (288 / stage.unit);
+    for (let i = 0; i < cold.length; i++)
+      plate.dwarf[i] = shows * 0.36 * (1 - Math.exp(-2.6 * ((cold[i] as number) * each) ** 0.85));
+    // Here and there one of its stars is bright enough to tell apart.
+    for (let star = 0; star < DWARF.stars; star += GRAIN) {
+      const pixel = place(star * 3);
+      if (pixel < 0) continue;
+      const bright = 0.05 + 0.3 * hash(star, 41) ** 4;
+      plate.dwarf[pixel] = (plate.dwarf[pixel] as number) + shows * bright;
+    }
+    // What still holds together: a small round galaxy with a heart.
+    if (whole > 0)
+      swarms.push(
+        swarmAt(
+          { x: see(middle, right) / half, y: see(middle, up) / half, scale: 1 / half },
+          right,
+          up,
+          0.8,
+          view,
+          (r) =>
+            shows *
+            whole ** 0.5 *
+            (0.75 * Math.exp(-r / 0.2) + 0.32 * Math.exp(-r / 0.55) + 0.1 * Math.exp(-r / 1.5)),
+        ),
+      );
+    yield;
+  }
+
+  return {
+    sky,
+    /** How much of a star at `pixel` shows through what is before it. */
+    clear: (pixel: number) =>
+      1 / (1 + 2 * ((plate.old[pixel] as number) + (plate.young[pixel] as number))),
+    nurseries: () => nurseries,
+    /** Paints the sky at `time` into `words`, handing back often. */
+    *paint(time: number, words: Uint32Array): Work<void> {
+      const view = viewAt(time);
+      const farther = Math.round(expansion(time) * 40) / 40;
+      if (farther !== grown) {
+        grown = farther;
+        sky.far = farAway(far, farther, width, height, light);
+        yield;
+      }
+      for (const list of Object.values(plate) as Float32Array[]) list.fill(0);
+      nurseries = [];
+      const swarms: Swarm[] = [];
+      for (const galaxy of GALAXIES) yield* drawGalaxy(galaxy, time, view, swarms);
+      yield* drawStars(time, view);
+      yield* drawOne(time, view, swarms);
+      yield* drawTriangulum(time, view);
+      yield* drawDwarf(time, view, swarms);
+      const within = smooth(3.45, 3.8, time) * (1 - smooth(3.95, 4.15, time));
+      if (within > 0) {
+        const [x, y] = onStage(stage, view.milkyWay.x, view.milkyWay.y);
+        const band = {
+          x,
+          y,
+          angle: BAND - (stage.turned ? Math.PI / 2 : 0),
+          wide: stage.unit * (0.2 - 0.07 * smooth(3.9, 4.15, time)),
+          strength: within,
+          unit: stage.unit,
+        };
+        yield* drawBand(plate, width, height, band);
+        const lit = within * (0.55 + 0.45 * sceneAt(time).starburst);
+        yield* drawNebulae(plate, width, height, band, lit);
+      }
+      const early = 1 - smooth(3.5, 4.2, time);
+      const veil = {
+        early,
+        late: 0.75 * (1 - early) * (1 - 0.7 * smooth(8, 12, time)),
+        arc: 1 - smooth(3.4, 3.9, time),
+      };
+      yield* develop(plate, sky, light, swarms, veil, width, height, words, {
+        aged: smooth(8, 18, time),
+        halo: smooth(5.6, 8, time) + smooth(9, 21, time),
+        paled: smooth(5.8, 7.5, time),
+        left: 0.75 * smooth(3.95, 4.5, time),
+      });
+    },
+  };
+}
+/** How many of the shells hold stars enough to be seen, the later ones fewer. */
+const RICH = 12;
+/** How our own band lies on a wide stage, radians down from its level. */
+const BAND = -1.43;
+/** An old galaxy's light `r` kiloparsecs from its middle: fading and fading,
+ * with no edge. */
+const elliptical = (r: number) =>
+  1.5 * Math.exp(-r / 0.9) +
+  0.85 * Math.exp(-r / 2.8) +
+  0.42 * Math.exp(-r / 7.5) +
+  0.13 * Math.exp(-r / 19) +
+  0.02 * Math.exp(-r / 45);
+/** The light of the outskirts it gathers. */
+const outskirts = (r: number) =>
+  0.7 * Math.exp(-r / 0.4) +
+  0.3 * Math.exp(-r / 3) +
+  0.52 * Math.exp(-r / 7.5) +
+  0.12 * Math.exp(-r / 16) +
+  0.01 * Math.exp(-r / 40);
+/** The axes of the new galaxy's dust: nearly edge on to us when it falls in, and
+ * open to us once it has settled. */
+const dustPlane = (settled: number) => {
+  const read = (k: number) =>
+    (FALLEN[k] as number) * (1 - settled) + (SETTLED[k] as number) * settled;
+  const size = Math.hypot(read(0), read(1), read(2));
+  const n: Vector = [read(0) / size, read(1) / size, read(2) / size];
+  const long = Math.hypot(n[1], n[0]);
+  const a: Vector = [-n[1] / long, n[0] / long, 0];
+  return { a, b: cross(n, a), n };
+};
+const FALLEN: Vector = [0.228, 0.439, 0.869];
+const SETTLED: Vector = [0.415, 0.818, 0.399];
