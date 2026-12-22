@@ -18,6 +18,8 @@ export interface Plate {
   dust: Float32Array;
   /** Triangulum's stars, once it falls. */
   stream: Float32Array;
+  /** The young among them, once they swing on their own. */
+  fresh: Float32Array;
   /** The last dwarf's, and its stream. */
   dwarf: Float32Array;
 }
@@ -27,6 +29,7 @@ export const makePlate = (count: number): Plate => ({
   gas: new Float32Array(count),
   dust: new Float32Array(count),
   stream: new Float32Array(count),
+  fresh: new Float32Array(count),
   dwarf: new Float32Array(count),
 });
 
@@ -310,7 +313,7 @@ export function* develop(
   const inked = dark ? 1 : 0.42;
   /** How blue the dwarf's stream is where it is thickest. */
   const tinted = dark ? 0.4 : 0.22;
-  const { young: B, faint: F, gas: S, oxygen: T, night: N, ember: E, wan: D } = kinds;
+  const { young: B, faint: F, gas: S, oxygen: T, night: N, ember: E, wan: D, lilac: L } = kinds;
   const [G, W] = [kinds.old, kinds.cream];
   /** A globular cluster: most are amber, some blue, and a few that come late are great. */
   const clusterAt = (at: number): Color => {
@@ -344,6 +347,7 @@ export function* develop(
       // Young stars go with it, so the stream is a little blue beside the dwarf, where
       // it is thickest, and pales as it thins.
       const fresh = tinted * smooth(0.01, 0.26, pulled);
+      const lilac = plate.fresh[i] as number;
       const young = (plate.young[i] as number) + stream * (0.35 - 0.2 * aged);
       const gas = plate.gas[i] as number;
       // Dust takes the blue first, so what is behind it reddens as it dims.
@@ -386,7 +390,7 @@ export function* develop(
       const near = front + old * 0.5;
       // Old stars and young ones side by side would come to grey: the stronger light
       // keeps its hue, as it does to an eye that sees them apart.
-      const all = (beyond + near) / (1 + covers * dwarf);
+      const all = (beyond + near) / (1 + covers * (dwarf + lilac));
       // A great galaxy's heart is gold, and its light pales outward.
       const pales = paled * (1 - smooth(0.02, 0.6, all));
       const O0 = G[0] + (W[0] - G[0]) * pales;
@@ -396,7 +400,7 @@ export function* develop(
       const [gold, blue] = [HUED * all * apart + 1 - HUED, HUED * young * apart + 1 - HUED];
       // Lit gas lies before most of the stars, and its colour with it.
       const bare = 1 / (1 + 2.4 * gas);
-      const under = bare / (1 + covers * dwarf);
+      const under = bare / (1 + covers * (dwarf + lilac));
       const full = smooth(0.06, 0.6, young);
       const young0 = young * bare * blue * (F[0] + (B[0] - F[0]) * full) * fr;
       const young1 = young * bare * blue * (F[1] + (B[1] - F[1]) * full) * fg;
@@ -409,18 +413,21 @@ export function* develop(
           gas * inked * S[0] +
           lit * E[0] +
           dwarf * (D[0] + (B[0] - D[0]) * fresh) +
+          lilac * L[0] +
           sr * seen,
         (beyond * eg + near * fg) * under * gold * O1 +
           young1 +
           gas * inked * S[1] +
           lit * E[1] +
           dwarf * (D[1] + (B[1] - D[1]) * fresh) +
+          lilac * L[1] +
           sg * seen,
         (beyond * eb + near * fb) * under * gold * O2 +
           young2 +
           gas * inked * S[2] +
           lit * E[2] +
           dwarf * (D[2] + (B[2] - D[2]) * fresh) +
+          lilac * L[2] +
           sb * seen,
       ];
       // Where two lights meet the stronger gives the hue: gold and violet in

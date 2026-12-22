@@ -3,14 +3,16 @@ import { type Andromeda, createAndromeda, PIXEL } from "../ui/andromeda-art.ts";
 import { drawDust, type Lying } from "../ui/andromeda-late.ts";
 import { collisionLabel, collisionTime, expansion, sceneAt } from "../ui/andromeda-model.ts";
 import { makePlate } from "../ui/andromeda-paint.ts";
+import { fallenAt } from "../ui/andromeda-shells.ts";
 import { DWARF, dwarfAt } from "../ui/andromeda-stream.ts";
 import {
   finish,
   GALAXIES,
   middleOf,
   onward,
-  shellsAt,
+  pull,
   starsOf,
+  swinging,
   TIDE,
   TRIANGULUM,
   triangulum,
@@ -104,16 +106,45 @@ test("the pass draws each disc's rim out into tails and leaves its heart whole",
   }
 });
 
-test("shells form on one side and then the other, and each moves outward as the stars that reach it swing wider", () => {
-  const early = shellsAt(3);
-  expect(early.length).toBeGreaterThan(3);
-  early.forEach(({ side }, k) => {
-    if (k > 0) expect(side).toBe(-(early[k - 1]?.side ?? 0));
-  });
-  const later = new Map(shellsAt(3.3).map(({ half, radius }) => [half, radius]));
-  const kept = early.filter(({ half }) => later.has(half));
-  expect(kept.length).toBeGreaterThan(2);
-  for (const { half, radius } of kept) expect(later.get(half)).toBeGreaterThan(radius);
+test("a star that falls straight in swings through the heart as the new galaxy pulls it", () => {
+  const step = 0.0002;
+  let [at, speed] = [-30, 0];
+  for (let k = 1; k * step <= 1.2; k++) {
+    speed += at * pull(at * at, step, 0.01);
+    at += speed * step;
+    if (k % 250 === 0) expect(Math.abs(swinging(30, k * step).along - at)).toBeLessThan(1.5);
+  }
+});
+
+test("Triangulum's shells are edges that drift slowly and come undone, not rings that run outward", () => {
+  /** Where the stars on the side it came from thin out fastest, and how fast. */
+  const edgeAt = (since: number) => {
+    const { at, weight } = finish(fallenAt(since));
+    const rings = new Float64Array(70);
+    let [near, far] = [0, 0];
+    for (let i = 0; i < at.length; i += 3) {
+      const p = [at[i], at[i + 1], at[i + 2]] as [number, number, number];
+      const along = TRIANGULUM.toward.reduce((sum, d, k) => sum + d * (p[k] as number), 0);
+      if (along > 0) far++;
+      else near++;
+      const out = Math.hypot(...p);
+      expect(out).toBeLessThan(66);
+      if (along < -0.8 * out)
+        rings[Math.floor(out)] = (rings[Math.floor(out)] ?? 0) + (weight[i / 3] ?? 0);
+    }
+    expect(Math.min(near, far)).toBeGreaterThan(0.35 * (near + far));
+    const drops = Array.from({ length: 40 }, (_, k) => {
+      const [inside, outside] = [rings[k + 19] ?? 0, rings[k + 21] ?? 0];
+      return (inside - outside) / (inside + outside + 1);
+    });
+    const steepest = Math.max(...drops.slice(0, 25));
+    return { out: 20 + drops.indexOf(steepest), steepest };
+  };
+  const [early, later, late] = [edgeAt(1.5), edgeAt(4), edgeAt(9)];
+  expect(later.out).toBeGreaterThanOrEqual(early.out);
+  expect(later.out - early.out).toBeLessThan(6);
+  expect(late.out - early.out).toBeLessThan(13);
+  expect(late.steepest).toBeLessThan(0.7 * later.steepest);
 });
 
 test("Triangulum's stars stay with the new galaxy, and many turn back at one distance: a shell", () => {

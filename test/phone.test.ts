@@ -1,7 +1,7 @@
 // A phone's stage is small, and held upright tall and narrow: each picture is
 // whole there and composed for it.
 import { expect, test } from "vitest";
-import { PIXEL as FINE } from "../ui/andromeda-art.ts";
+import { createAndromeda, PIXEL as FINE } from "../ui/andromeda-art.ts";
 import { collisionTime } from "../ui/andromeda-model.ts";
 import { RADIUS, viewAt } from "../ui/andromeda-view.ts";
 import { createGalaxy, SUN_TAG, viewOf } from "../ui/galaxy-art.ts";
@@ -102,4 +102,29 @@ test("an upright phone turns the sky, never mirrors it", () => {
     // y a quarter turn on from x, as on a desktop (a mirror would flip the sign).
     expect((xx - ox) * (yy - oy) - (xy - oy) * (yx - ox)).toBeLessThan(0);
   }
+});
+
+test("Triangulum's shells are as faint on a phone as on a wide stage", () => {
+  /** How much light they leave on the stage at 13:30, against the hour before they show. */
+  const added = (width: number, height: number) => {
+    const art = createAndromeda({
+      palette: tokyoNight,
+      width,
+      height,
+      started: STARTED,
+      titleRowEnd: 0,
+      compact: true,
+      tickMs: TICK_MS,
+    });
+    const light = [11.9, 13.5].map((hour) => {
+      art.draw((STARTED + hour * HOUR) / TICK_MS, true);
+      return art.pixels.data.reduce((sum, value, k) => (k % 4 === 3 ? sum : sum + value), 0);
+    }) as [number, number];
+    return (light[1] - light[0]) / (width * height * 3);
+  };
+  const [, width, height] = fine[0] as (typeof fine)[number];
+  const wide = added(576, 360);
+  expect(wide).toBeGreaterThan(1);
+  expect(wide).toBeLessThan(12);
+  expect(added(width, height)).toBeLessThan(2 * wide);
 });

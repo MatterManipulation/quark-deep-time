@@ -213,7 +213,19 @@ export const TRIANGULUM = {
   speed: 112,
   stars: 16000,
   toward: [-0.713, -0.364, -0.599],
+  /** From when its stars slow, and where in their swing they come to rest. */
+  rests: [7.86, 7.945],
+  /** From when to when they are lost in the veils. */
+  fades: [7.98, 8.75],
 } as const;
+/** The time Triangulum's stars are drawn at. They hang at the end of a swing just where
+ * the veils' outer edge stands, so there they come to rest, and turn into it. */
+export const restingAt = (time: number) => {
+  const [slows, rests] = TRIANGULUM.rests;
+  if (time <= slows) return time;
+  const left = rests - slows;
+  return rests - left * Math.exp(-(time - slows) / left);
+};
 /** How soft the new heart is to stars that fall right through it: wide enough
  * that they come out the way they went in, as a long drawn heart sends them. */
 const SOFT = 30;
@@ -225,48 +237,62 @@ function falling(time: number): { at: Vector; speed: Vector } {
   const read = (n: number) => (d[n] as number) * out;
   return { at: [read(0), read(1), read(2)], speed: [d[0] * quick, d[1] * quick, d[2] * quick] };
 }
-/** How long a star that turns back `out` kiloparsecs off takes to swing through
- * the new heart and back. */
-function swing(out: number): number {
+/** How a star that turns back `out` kiloparsecs off swings through the new heart: how
+ * long there and back takes, and how far out it is, against `out`, at even times over a
+ * quarter of that, from the heart to where it turns. */
+function swing(out: number): { period: number; way: Float32Array } {
   const deep = (r: number) => (-G * TOTAL) / (r + HEART);
-  const parts = 48;
-  let sum = 0;
+  const parts = 96;
+  const [times, ways] = [[0], [0]];
   for (let k = 0; k < parts; k++) {
     // Evenly in the swing's own angle, so the slow turn at its end is not missed.
-    const angle = ((k + 0.5) / parts) * (Math.PI / 2);
-    sum += (out * Math.cos(angle)) / Math.sqrt(2 * (deep(out) - deep(out * Math.sin(angle))));
+    const [angle, end] = [k + 0.5, k + 1].map((n) => (n / parts) * (Math.PI / 2)) as [
+      number,
+      number,
+    ];
+    const took = (out * Math.cos(angle)) / Math.sqrt(2 * (deep(out) - deep(out * Math.sin(angle))));
+    times.push((times[k] as number) + (took * (Math.PI / 2)) / parts);
+    ways.push(Math.sin(end));
   }
-  return (4 * sum * (Math.PI / 2)) / parts;
+  const quarter = times[parts] as number;
+  const way = new Float32Array(EVENLY + 1);
+  for (let n = 0, k = 1; n <= EVENLY; n++) {
+    const time = (n / EVENLY) * quarter;
+    while (k < parts && (times[k] as number) < time) k++;
+    const [from, to] = [times[k - 1] as number, times[k] as number];
+    const [w0, w1] = [ways[k - 1] as number, ways[k] as number];
+    way[n] = w0 + (w1 - w0) * Math.min(1, (time - from) / (to - from));
+  }
+  return { period: 4 * quarter, way };
 }
-const [INNERMOST, OUTERMOST] = [6, 62];
-const SWINGS = Array.from({ length: OUTERMOST - INNERMOST }, (_, k) => swing(INNERMOST + k));
+const EVENLY = 64;
+const [INNERMOST, OUTERMOST] = [4, 62];
+const SWINGS = Array.from({ length: OUTERMOST - INNERMOST + 1 }, (_, k) => swing(INNERMOST + k));
 
-/** A shell of Triangulum's stars: how far out, which way along the line it fell
- * on, how bright, 0–1, and how many half swings its stars have made. */
-export interface Shell {
-  radius: number;
-  side: 1 | -1;
-  bright: number;
-  half: number;
+/** A star that turns back `out` kiloparsecs off, `swung` billion years after it last hung
+ * at rest where Triangulum came from: how far `along` its line it is, past the heart or
+ * short of it; how far `across`, against its widest; and how far it has `turned` in its
+ * swing, in radians. */
+export function swinging(out: number, swung: number) {
+  const place = Math.min(OUTERMOST - INNERMOST - 1e-3, Math.max(0, out - INNERMOST));
+  const [from, to] = [SWINGS[Math.floor(place)], SWINGS[Math.floor(place) + 1]] as [Swing, Swing];
+  const by = place % 1;
+  const period = from.period + (to.period - from.period) * by;
+  const quarters = (4 * Math.max(0, swung)) / period;
+  // Quarter by quarter: in to the heart, out past it, back in, and out to where it began.
+  const [quarter, on] = [Math.floor(quarters) % 4, quarters % 1];
+  const n = (quarter % 2 ? on : 1 - on) * EVENLY;
+  const k = Math.min(EVENLY - 1, Math.floor(n));
+  const [near, next] = [from.way[k] as number, from.way[k + 1] as number];
+  const way = near + (next - near) * (n - k);
+  const side = quarter === 0 || quarter === 3 ? -1 : 1;
+  return {
+    along: side * out * way,
+    across: Math.sqrt(Math.max(0, 1 - way * way)) * (quarter < 2 ? 1 : -1),
+    turned: (quarters * Math.PI) / 2,
+  };
 }
-/** Where Triangulum's stars turn back together, `since` it came apart (Quinn
- * 1984): those that swing wider take longer, so each shell moves outward, and
- * new ones form inside it, on one side and then the other. */
-export function shellsAt(since: number): Shell[] {
-  const shells: Shell[] = [];
-  for (let half = 1; half < 90; half++) {
-    const period = (2 * since) / half;
-    const at = SWINGS.findIndex((time) => time > period);
-    if (at === 0) break;
-    if (at < 0) continue;
-    const [from, to] = [SWINGS[at - 1] as number, SWINGS[at] as number];
-    const radius = INNERMOST + at - 1 + (period - from) / (to - from);
-    // Most of its stars had nearly the same energy, so few turn far in or far out.
-    const many = Math.exp(-(((radius - 26) / 13) ** 2));
-    shells.push({ radius, side: half % 2 ? 1 : -1, bright: many / (1 + 0.05 * half), half });
-  }
-  return shells;
-}
+type Swing = ReturnType<typeof swing>;
 
 /** Triangulum's stars at `time`, while they keep together: a small tilted disc,
  * its arms turning. */

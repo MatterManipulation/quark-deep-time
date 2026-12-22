@@ -1,7 +1,7 @@
 import { pixelArt } from "@matter/ui";
 import { type Disc, makeDisc } from "./andromeda-disc.ts";
 import { makeGlow } from "./andromeda-glow.ts";
-import { drawDust, drawShells, type Lying } from "./andromeda-late.ts";
+import { drawDust, type Lying } from "./andromeda-late.ts";
 import type { Light } from "./andromeda-light.ts";
 import { expansion, sceneAt } from "./andromeda-model.ts";
 import {
@@ -13,6 +13,7 @@ import {
   makePlate,
   type Swarm,
 } from "./andromeda-paint.ts";
+import { fallenAt, freshAt, shellsShow } from "./andromeda-shells.ts";
 import { CROSS, farAway, farGalaxies, makeSky } from "./andromeda-sky.ts";
 import { DWARF, dwarfAt, streamShows } from "./andromeda-stream.ts";
 import {
@@ -21,9 +22,9 @@ import {
   type Galaxy,
   middleOf,
   onward,
+  restingAt,
   type Sheet,
   type Stars,
-  shellsAt,
   starsOf,
   TIDE,
   TRIANGULUM,
@@ -366,27 +367,56 @@ export function framer(width: number, height: number, stage: Stage, light: Light
           born: lane * (1 - age),
         },
       );
-    const since = time - TRIANGULUM.released;
-    if (since < 0.66) return;
-    const [ax, ay] = seen(TRIANGULUM.toward);
-    const long = Math.hypot(ax, ay);
-    const strength = 1.05 * smooth(0.66, 1.5, since) * (1 - 0.92 * smooth(4.5, 11.5, since));
-    const shells = shellsAt(since)
-      .filter(({ half }) => half < 3 || hash(half, 17) < RICH / half)
-      .map((shell) => ({
-        ...shell,
-        radius: shell.radius * scale * unit,
-        bright: shell.bright * strength,
-      }))
-      .filter(({ bright }) => bright > 0.02);
-    yield* drawShells(plate, width, height, { x, y, along: [ax / long, ay / long] }, shells);
   }
 
-  /** Triangulum itself, falling in and drawn out, until its shells have formed. */
+  /** Triangulum's stars once they swing through the new heart, each on its own. */
+  function* drawShells(time: number, view: ReturnType<typeof viewAt>): Work<void> {
+    const since = time - TRIANGULUM.released;
+    const shows = shellsShow(since);
+    if (shows === 0) return;
+    const { at, weight, young } = yield* fallenAt(since);
+    stars.clear();
+    const { right, up, half } = view;
+    for (let i = 0; i < at.length; i += 3) {
+      const p: Vector = [at[i] as number, at[i + 1] as number, at[i + 2] as number];
+      const [px, py] = onStage(stage, see(p, right) / half, see(p, up) / half);
+      if (px >= 0 && py >= 0 && px < width && py < height)
+        stars.add(
+          Math.floor(py) * width + Math.floor(px),
+          weight[i / 3] as number,
+          young[i / 3] === 1,
+        );
+    }
+    yield;
+    const { old, cold } = yield* stars.spread(9);
+    // The same stars lie closer together on a smaller stage.
+    const each = (stage.unit / 288) ** 2;
+    const fresh = freshAt(since);
+    const { blues } = light;
+    for (let i = 0; i < cold.length; i++) {
+      const all = shows * each * ((old[i] as number) + (cold[i] as number));
+      if (all < 0.001) continue;
+      // Where few of them are, the sky stays dark.
+      const lit = blues * (1 - Math.exp((-1.3 * all * all) / (all + 0.35)));
+      // Blue and gold in equal parts would be grey: each keeps to where it is the most.
+      const blue = fresh * smooth(0.12, 0.8, (shows * each * (cold[i] as number)) / all);
+      plate.fresh[i] = 0.15 * blue * lit;
+      // Without a blue to tell the young ones by, they are all one pale light.
+      plate.old[i] =
+        (plate.old[i] as number) +
+        0.13 * (1 - blue) * lit +
+        0.068 * (1 - blues) * (1 - Math.exp(-1.6 * all));
+      plate.stream[i] = (plate.stream[i] as number) + 0.05 * lit + 0.28 * (1 - blues) * all;
+    }
+    yield;
+  }
+
+  /** Triangulum itself, falling in and drawn out, until each of its stars is on its own. */
   function* drawTriangulum(time: number, view: ReturnType<typeof viewAt>): Work<void> {
-    if (time < TRIANGULUM.from || time > 8.8) return;
+    const [[slows], [fades, gone]] = [TRIANGULUM.rests, TRIANGULUM.fades];
+    if (time < TRIANGULUM.from || time > gone) return;
     const start = Math.ceil((TRIANGULUM.released - TIDE) / KEY - 1e-6);
-    const key = (time - TIDE) / KEY;
+    const key = (restingAt(time) - TIDE) / KEY;
     const [from, by] = [Math.floor(key), key % 1];
     const free = (n: number) => (n <= start ? triangulum(TRIANGULUM.released) : undefined);
     const alone = key < start ? triangulum(time).at : undefined;
@@ -403,9 +433,11 @@ export function framer(width: number, height: number, stage: Stage, light: Light
         stars.add(Math.floor(py) * width + Math.floor(px), 1, true);
     }
     yield;
-    const { cold } = yield* stars.spread(14);
+    // As they come to rest they blur, for they no longer keep to a line.
+    const { cold } = yield* stars.spread(14 + 160 * smooth(slows, fades + 0.2, time));
+    // The same stars lie closer together on a smaller stage.
     const each =
-      ((2.2 * 400) / TRIANGULUM.stars) * (stage.unit / 288) ** -2 * (1 - smooth(7.9, 8.8, time));
+      ((2.2 * 400) / TRIANGULUM.stars) * (stage.unit / 288) ** 2 * (1 - smooth(fades, gone, time));
     for (let i = 0; i < cold.length; i++)
       plate.stream[i] = (plate.stream[i] as number) + 0.9 * ((cold[i] as number) * each) ** 0.75;
     yield;
@@ -430,7 +462,8 @@ export function framer(width: number, height: number, stage: Stage, light: Light
     }
     yield;
     const { cold } = yield* stars.spread(30, stage.small ? 3 : 5);
-    const each = ((stage.small ? 700 : 2600) / DWARF.stars) * (288 / stage.unit);
+    // The same stars lie closer together on a smaller stage; a phone's shows more of them.
+    const each = ((stage.small ? 13150 : 2600) / DWARF.stars) * (stage.unit / 288) ** 2;
     for (let i = 0; i < cold.length; i++)
       plate.dwarf[i] = shows * 0.36 * (1 - Math.exp(-2.6 * ((cold[i] as number) * each) ** 0.85));
     // Here and there one of its stars is bright enough to tell apart.
@@ -479,6 +512,7 @@ export function framer(width: number, height: number, stage: Stage, light: Light
       for (const galaxy of GALAXIES) yield* drawGalaxy(galaxy, time, view, swarms);
       yield* drawStars(time, view);
       yield* drawOne(time, view, swarms);
+      yield* drawShells(time, view);
       yield* drawTriangulum(time, view);
       yield* drawDwarf(time, view, swarms);
       const within = smooth(3.45, 3.8, time) * (1 - smooth(3.95, 4.15, time));
@@ -511,8 +545,6 @@ export function framer(width: number, height: number, stage: Stage, light: Light
     },
   };
 }
-/** How many of the shells hold stars enough to be seen, the later ones fewer. */
-const RICH = 12;
 /** How our own band lies on a wide stage, radians down from its level. */
 const BAND = -1.43;
 /** An old galaxy's light `r` kiloparsecs from its middle: fading and fading,

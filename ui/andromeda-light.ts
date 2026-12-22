@@ -41,6 +41,8 @@ export function lightOf(palette: ThemePalette, small: boolean) {
     wan: of(
       dark ? mix(mix(blue, magenta, 0.8), pale, 0.3) : mix(mix(blue, magenta, 0.45), pale, 0.6),
     ),
+    // The young among them: a breath of blue, toward violet.
+    lilac: of(mix(mix(blue, magenta, 0.74), pale, dark ? 0.72 : 0.6)),
     // Newborn stars are blue; the thin light between them, and out along a tail, is
     // deeper, toward violet.
     young: of(mix(blue, pale, 0.84)),
@@ -84,6 +86,9 @@ export function lightOf(palette: ThemePalette, small: boolean) {
       );
     return pack([channel(r, 0), channel(g * (1 - 0.16 * warm), 1), channel(b, 2)]);
   };
-  return { kinds, ink, dark };
+  // Some themes' blue is a green, and a veil of it would be moss.
+  const [, green, most] = rgb(blue);
+  const blues = smooth(0, 0.2, 1 - green / Math.max(1, most));
+  return { kinds, ink, dark, blues };
 }
 export type Light = ReturnType<typeof lightOf>;
