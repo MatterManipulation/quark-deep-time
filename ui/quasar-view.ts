@@ -41,7 +41,7 @@ const TOWARD = 0.68;
  * and then back and back until it is small between its clouds. By hour: a length of 1 as a
  * share of the stage's size, and where the heart is, in shares of the stage. */
 const DAY = [
-  [1, 0.09, 0.6, 0.41],
+  [1, 0.08, 0.57, 0.44],
   [4.5, 0.125, 0.55, 0.45],
   [7.2, 0.262, 0.45, 0.55],
   [8.6, 0.25, 0.42, 0.58],
@@ -51,7 +51,7 @@ const DAY = [
   [15, 0.037, 0.4, 0.605],
   [17.5, 0.031, 0.42, 0.59],
   [19.5, 0.041, 0.47, 0.54],
-  [21.8, 0.066, 0.57, 0.43],
+  [21.8, 0.05, 0.51, 0.5],
 ] as const;
 
 export function viewOf(width: number, height: number, small: boolean): View {

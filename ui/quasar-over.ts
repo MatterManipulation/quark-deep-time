@@ -3,6 +3,9 @@ import type { Color } from "./quasar-inks.ts";
 /** How many numbers a pixel's light has: three colours, and how much dust is before it. */
 export const PARTS = 4;
 
+/** A change of light too small to see. */
+export const UNSEEN = 0.004;
+
 /** What one thing that lives has laid over the picture, until it is cleared and laid anew. */
 export interface Patch {
   clear(): void;
@@ -22,7 +25,7 @@ export interface Over {
   base: Float32Array;
   extra: Float32Array;
   patch(): Patch;
-  /** Takes each pixel that has changed since the last time. */
+  /** Takes each pixel that has changed by what can be seen since it was last taken. */
   settle(paint?: (at: number) => void): void;
 }
 
@@ -30,6 +33,8 @@ export function overOf(width: number, height: number, dark: boolean): Over {
   const size = width * height;
   const base = new Float32Array(size * PARTS);
   const extra = new Float32Array(size * PARTS);
+  /** How much light lay on each pixel in all when it was last taken. */
+  const taken = new Float32Array(size);
   /** The pixels that have changed, and the turn each last did in. */
   const changed: number[] = [];
   const turns = new Uint32Array(size);
@@ -45,12 +50,18 @@ export function overOf(width: number, height: number, dark: boolean): Over {
     changed.push(at);
   };
   const patch = (): Patch => {
-    /** Which pixels it lies on, and what each has got, `PARTS` numbers a pixel. */
+    /** Which pixels it lies on, and what each has got, `PARTS` numbers a pixel: the first
+     * `many` of the lists, which are kept, since it is laid anew so often. */
     const pixels: number[] = [];
     const light: number[] = [];
+    let many = 0;
     const put = (at: number, r: number, g: number, b: number, dust: number) => {
-      pixels.push(at);
-      light.push(r, g, b, dust);
+      const n = many * PARTS;
+      pixels[many++] = at;
+      light[n] = r;
+      light[n + 1] = g;
+      light[n + 2] = b;
+      light[n + 3] = dust;
       lay(at, r, g, b, dust);
     };
     const add: Patch["add"] = (at, much, color) =>
@@ -62,13 +73,12 @@ export function overOf(width: number, height: number, dark: boolean): Over {
     };
     return {
       clear() {
-        for (let k = 0; k < pixels.length; k++) {
+        for (let k = 0; k < many; k++) {
           const n = k * PARTS;
           const [r, g, b] = [light[n] as number, light[n + 1] as number, light[n + 2] as number];
           lay(pixels[k] as number, -r, -g, -b, -(light[n + 3] as number));
         }
-        pixels.length = 0;
-        light.length = 0;
+        many = 0;
       },
       add,
       drop(x, y, much, color) {
@@ -99,7 +109,18 @@ export function overOf(width: number, height: number, dark: boolean): Over {
     extra,
     patch,
     settle(paint) {
-      if (paint) for (const at of changed) paint(at);
+      for (const at of changed) {
+        const o = at * PARTS;
+        // Its dust counts too, and more dust is less light.
+        const now =
+          (extra[o] as number) +
+          (extra[o + 1] as number) +
+          (extra[o + 2] as number) -
+          (extra[o + 3] as number);
+        if (paint && Math.abs(now - (taken[at] as number)) < UNSEEN) continue;
+        taken[at] = now;
+        paint?.(at);
+      }
       changed.length = 0;
       turn++;
     },

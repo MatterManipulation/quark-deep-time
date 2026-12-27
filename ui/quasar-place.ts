@@ -32,32 +32,35 @@ export interface Place {
   lobes: readonly [near: Kept<Moment>[], far: Kept<Moment>[]];
   /** Makes what an hour's picture needs. */
   needs(hour: number): Steps<void>;
-  /** Makes the rest of the day. */
-  rest(): Steps<void>;
+  /** Makes what will be needed once it is that hour, or on a large stage the rest of the day:
+   * a phone would spend its battery on hours nobody looks at. */
+  ahead(hour: number): Steps<void>;
 }
 
 function makePlace(width: number, height: number, small: boolean): Place {
   const view = viewOf(width, height, small);
-  const lobe = (side: number) => HOURS.map((_, n) => keep(() => momentOf(side, n)));
+  const lobe = (side: number) => HOURS.map((_, n) => keep(() => momentOf(side, n, small)));
   const place = {
     view,
-    galaxy: keep(galaxyOf),
+    galaxy: keep(() => galaxyOf(small)),
     sky: keep(() => skyOf(view)),
-    gas: keep(gasOf),
-    stream: keep(streamOf),
+    gas: keep(() => gasOf(small)),
+    stream: keep(() => streamOf(small)),
     lobes: [lobe(0), lobe(1)] as const,
   };
+  function* needs(hour: number): Steps<void> {
+    for (const part of [place.galaxy, place.sky, place.gas]) yield* part.steps();
+    if (shows(hour) > 0) yield* place.stream.steps();
+    yield* lags.steps();
+    const [from, to] = momentsAt(hour);
+    for (const moments of place.lobes)
+      for (const n of new Set([from, to])) yield* (moments[n] as Kept<Moment>).steps();
+  }
   return {
     ...place,
-    *needs(hour) {
-      for (const part of [place.galaxy, place.sky, place.gas]) yield* part.steps();
-      if (shows(hour) > 0) yield* place.stream.steps();
-      yield* lags.steps();
-      const [from, to] = momentsAt(hour);
-      for (const moments of place.lobes)
-        for (const n of new Set([from, to])) yield* (moments[n] as Kept<Moment>).steps();
-    },
-    *rest() {
+    needs,
+    *ahead(hour) {
+      if (small) return yield* needs(hour);
       yield* place.stream.steps();
       for (const moments of place.lobes) for (const moment of moments) yield* moment.steps();
     },

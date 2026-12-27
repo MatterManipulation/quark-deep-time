@@ -5,7 +5,7 @@ import type { Steps } from "./steps.ts";
 /** Gas far out in and round the galaxy, which only the engine's light sets glowing: how
  * brightly it glows once lit, and how far the light has to come to it and on to us. It lies
  * along the jets, one of which comes our way: the plate holds the plane they lie in. */
-export const GAS = { along: 6.6, across: 3.6, fine: 84 } as const;
+const GAS = { along: 6.6, across: 3.6, fine: 84, small: 56 } as const;
 
 /** How wide each of the two cones is that the light comes out in, in radians either side of
  * the jets: dust round the engine stops the rest. */
@@ -22,10 +22,13 @@ const TRAILS = [
   { at: 3.45, out: 4.7, winds: 0.6, wide: 0.6, bright: 0.6 },
 ] as const;
 
-const turnTo = (angle: number) => Math.atan2(Math.sin(angle), Math.cos(angle));
+const ROUND = 2 * Math.PI;
+/** An angle, the shorter way round. */
+const turnTo = (angle: number) => angle - ROUND * Math.round(angle / ROUND);
 
-export function* gasOf(): Steps<Plate> {
-  const [wide, high] = [GAS.along, GAS.across].map((far) => Math.round(far * GAS.fine) * 2) as [
+export function* gasOf(small: boolean): Steps<Plate> {
+  const per = small ? GAS.small : GAS.fine;
+  const [wide, high] = [GAS.along, GAS.across].map((far) => Math.round(far * per) * 2) as [
     number,
     number,
   ];
@@ -33,7 +36,7 @@ export function* gasOf(): Steps<Plate> {
   for (let y = 0; y < high; y++) {
     if (y % 3 === 0) yield;
     for (let x = 0; x < wide; x++) {
-      const [u, v] = [(x + 0.5 - wide / 2) / GAS.fine, (y + 0.5 - high / 2) / GAS.fine];
+      const [u, v] = [(x + 0.5 - wide / 2) / per, (y + 0.5 - high / 2) / per];
       const far = Math.hypot(u, v);
       const angle = Math.atan2(v, u);
       const off = Math.min(Math.abs(angle), Math.PI - Math.abs(angle));
@@ -45,6 +48,7 @@ export function* gasOf(): Steps<Plate> {
       let much = 0;
       for (const { at, out, winds, wide: across, bright } of TRAILS) {
         const turn = turnTo(angle - at);
+        if (Math.abs(turn) >= 1.3) continue;
         const from = far - (out + winds * turn + (0.4 + 0.25 * out) * bent);
         much +=
           bright *
@@ -73,5 +77,5 @@ export function* gasOf(): Steps<Plate> {
           inner * thread);
     }
   }
-  return yield* plateOf(plate, wide, high, { parts: 2, fine: GAS.fine });
+  return yield* plateOf(plate, wide, high, { parts: 2, fine: per });
 }

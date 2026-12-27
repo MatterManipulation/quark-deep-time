@@ -1,7 +1,8 @@
 import { smooth } from "./scene-noise.ts";
 
 /** One day is one waking of the engine, some hundred million years: what it does at each
- * hour. The night before its light comes on, a small galaxy falls in and feeds it. */
+ * hour of the story (`quasar-story.ts` tells which that is by the clock). Before its light
+ * comes on, a small galaxy falls in and feeds it. */
 
 const DAY = 24;
 /** Hours since `from`, 0 to 24, whichever side of midnight. */
@@ -22,7 +23,7 @@ export const engine = (hour: number) =>
 /** How far its light has come through the gas around, in half-light radii of the galaxy, and
  * how far the dark after it. Light takes a hundred thousand years to go so far, so the gas
  * goes on shining after the engine has stopped, from the inside out. */
-export const lit = (hour: number) => 0.2 + 7.4 * smooth(5.6, 9.2, hour) ** 1.2;
+export const lit = (hour: number) => 0.2 + 7.4 * smooth(4.8, 9.9, hour);
 export const unlit = (hour: number) => 8.2 * smooth(17, 21.4, hour);
 
 /** When the jets break out of the dust, and when they stop. */
@@ -37,9 +38,9 @@ export const tail = (hour: number) => smooth(JETS.stop - 0.3, JETS.stop + 2.6, h
 export const glowing = (hour: number) =>
   smooth(JETS.from, JETS.from + 0.5, hour) *
     (0.6 + 0.4 * smooth(8.8, 10.8, hour)) *
-    (1 - 0.56 * smooth(17.2, 22.5, hour)) +
-  (hour < 5 ? 0.44 * (1 - smooth(1, 5, hour)) : 0);
-export const old = (hour: number) => (hour < 5 ? 1 : smooth(16.8, 21.5, hour));
+    (1 - 0.4 * smooth(18, 24, hour)) +
+  (hour < 5 ? 0.6 * (1 - smooth(0.4, 5, hour)) : 0);
+export const old = (hour: number) => (hour < 5 ? 1 : smooth(17, 23, hour));
 
 /** How far the lobes' old gas has spread since the engine stopped, 0 to 1. */
 export const spread = (hour: number) => (hour < 5 ? 1 : smooth(18.5, 24, hour));
@@ -47,7 +48,7 @@ export const spread = (hour: number) => (hour < 5 ? 1 : smooth(18.5, 24, hour));
 /** How much of that gas has cooled and falls back to the galaxy with a dim red glow of its
  * own, once nothing heats it any more, until the engine wakes again. */
 export const cooled = (hour: number) =>
-  hour < 12 ? 1 - smooth(3, 5.6, hour) : smooth(18.6, 21.8, hour);
+  hour < 12 ? 1 - smooth(4.4, 6.8, hour) : smooth(18.6, 21.8, hour);
 
 /** How many of the stars along the near lobe have been born, 0 to 1. The blue ones die young. */
 export const born = (hour: number) =>

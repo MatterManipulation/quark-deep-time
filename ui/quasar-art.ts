@@ -5,8 +5,9 @@ import { apart } from "./quasar-day.ts";
 import { inksOf } from "./quasar-inks.ts";
 import { lifeOf } from "./quasar-life.ts";
 import { lightOf } from "./quasar-light.ts";
-import { overOf, PARTS } from "./quasar-over.ts";
+import { overOf, PARTS, UNSEEN } from "./quasar-over.ts";
 import { placeOf } from "./quasar-place.ts";
+import { storyAt } from "./quasar-story.ts";
 import type { Scene } from "./SceneStage.tsx";
 import type { Steps } from "./steps.ts";
 
@@ -15,20 +16,23 @@ const { threshold } = pixelArt;
 /** The light of the next picture is gathered over this many ticks, 8 seconds, while the last
  * one is painted. What moves sooner than that is laid over it. */
 const ROUND = 64;
-/** The clock has jumped when the hour, or the tick, is this far from the last picture's. */
+/** The clock tells whole minutes, and a minute has so many ticks. */
+const MINUTE = 480;
+/** The clock has jumped when its hour, or the tick, is this far from the last picture's. */
 const LEAP = { hours: 0.02, ticks: ROUND * 2 } as const;
 /** How wide a tile of the dither is, in pixels. */
 const TILE = 8;
 /** How many milliseconds at a time go into the first picture, and then, a tick, into what
- * the rest of the day needs. */
+ * comes later: on a small stage no more than one step. */
 const MAKES = { first: 7, later: 4 } as const;
+/** How long before an hour comes a small stage starts on what it needs, in hours. What is
+ * needed sooner than it could be made that way is made with the first picture. */
+const AHEAD = { starts: 0.5, soon: 0.1 } as const;
 /** How many rows of the first picture are gathered at a time. */
 const ROWS = 4;
 
 /** Where one of `parts` begins. */
 const share = (whole: number, part: number, parts: number) => Math.floor((whole * part) / parts);
-/** A change of light too small to see. */
-const UNSEEN = 0.004;
 
 /** A galaxy wakes. Gas falls to its heart overnight, the engine there lights up, and two
  * jets blow lobes larger than the galaxy into the gas of its cluster; by evening it is
@@ -111,51 +115,63 @@ export function createQuasar(
     [shown, coming] = [coming, shown];
   };
 
-  /** The picture that is seen, how much of the next is done, and whether it holds still. */
+  /** The clock's hour at a tick, to the second, so that the story never moves by whole
+   * minutes. */
+  const clockAt = (tick: number) =>
+    (hourAt(tick) + (((tick % MINUTE) + MINUTE) % MINUTE) / MINUTE / 60) % 24;
+
+  /** The picture that is seen, and the clock's hour then, how much of the next is done, and
+   * whether it holds still. */
   let aim: Aim | undefined;
+  let clock = 0;
   let done = 0;
   let held = false;
   let settled = false;
   /** Makes a whole picture, a little at a time. */
-  function* whole(tick: number, hour: number): Steps<Aim> {
-    yield* place.needs(hour);
+  function* whole(tick: number, now: number): Steps<Aim> {
+    yield* place.needs(storyAt(now));
+    yield* place.needs(storyAt((now + AHEAD.soon) % 24));
     if (!settled) yield* settle();
     settled = true;
-    const now = aimAt(place, tick, hour);
+    const next = aimAt(place, tick, storyAt(now));
     for (const map of maps) {
-      map(now);
+      map(next);
       yield;
     }
     for (let y = 0; y < height; y += ROWS) {
-      gather(y, Math.min(height, y + ROWS), now, coming);
+      gather(y, Math.min(height, y + ROWS), next, coming);
       yield;
     }
     show();
     base.set(shown);
     life.forget();
-    life.rouse(tick, ROUND, now);
-    life.light(tick, now);
+    life.rouse(tick, ROUND, next);
+    life.light(tick, next);
     over.settle();
     yield;
     for (let y = 0; y < height; y++) {
       if (y % 16 === 0) yield;
       for (let x = 0; x < width; x++) put(y * width + x, threshold(x, y));
     }
-    return now;
+    return next;
   }
-  const atOnce = (tick: number, hour: number): Aim => {
-    const making = whole(tick, hour);
+  const atOnce = (tick: number, now: number): Aim => {
+    const making = whole(tick, now);
     let step = making.next();
     while (!step.done) step = making.next();
     return step.value;
   };
   let starting: Steps<Aim> | undefined;
   let later: Steps<void> | undefined;
+  const ahead = (now: number) => place.ahead(storyAt((now + AHEAD.starts) % 24));
   return {
     pixels: { width, height, data },
     prepare(tick) {
       if (aim) return false;
-      starting ??= whole(tick, hourAt(tick));
+      if (!starting) {
+        clock = clockAt(tick);
+        starting = whole(tick, clock);
+      }
       const until = performance.now() + MAKES.first;
       while (performance.now() < until) {
         const { done: made, value } = starting.next();
@@ -166,18 +182,19 @@ export function createQuasar(
       return true;
     },
     draw(tick, still = false) {
-      const hour = hourAt(tick);
-      const isHour = aim !== undefined && apart(hour, aim.hour) < LEAP.hours;
+      const now = clockAt(tick);
+      const isHour = aim !== undefined && apart(now, clock) < LEAP.hours;
       if (still && held && isHour) return false;
       if (!aim || still || held || !isHour || Math.abs(tick - aim.tick) > LEAP.ticks) {
         // With motion reduced only the hour counts: all holds as it is at tick 0.
-        aim = { ...atOnce(still ? 0 : tick, hour), tick };
-        [done, held] = [0, still];
+        aim = { ...atOnce(still ? 0 : tick, now), tick };
+        clock = now;
+        [done, held, later] = [0, still, undefined];
         return true;
       }
-      later ??= place.rest();
-      const until = performance.now() + MAKES.later;
-      while (performance.now() < until && !later.next().done);
+      later ??= ahead(now);
+      const until = performance.now() + (small ? 0 : MAKES.later);
+      while (!later.next().done && performance.now() < until);
       melt(done);
       life.light(tick, aim);
       over.settle(paint);
@@ -185,7 +202,8 @@ export function createQuasar(
       done++;
       if (done === ROUND) {
         show();
-        [aim, done] = [aimAt(place, tick, hour), 0];
+        [aim, clock, done] = [aimAt(place, tick, storyAt(now)), now, 0];
+        later = ahead(now);
         life.rouse(tick, ROUND, aim);
       }
       return true;

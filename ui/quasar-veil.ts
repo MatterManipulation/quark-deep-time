@@ -21,8 +21,9 @@ const ALONG = 0.3;
 /** The flow draws the bends out, and the folds with them: so many steps each way, of so many
  * places of the bends' grid, and how much of a bend that leaves as it was. */
 const DRAWN = { steps: 9, long: 2.4, kept: 0.3, evens: 1.9 } as const;
-/** How many rays go through each cell of the bends' grid, each way. */
-const RAYS = 4;
+/** How many rays go through each cell of the bends' grid, each way, and how many are enough
+ * for a small stage. */
+const RAYS = { fine: 4, small: 3 } as const;
 /** The sheets: how far the broad waves bend each and how far the fine ones, and its share of
  * the light. The second is bent the other way, so its folds cross the first's. */
 const SHEETS = [
@@ -102,7 +103,12 @@ export const bendsOf = ({ wide, high }: Size) =>
 
 /** The same bends made `finer` times smaller, all over the grid: past its end they come back
  * as in a mirror. */
-function crumpled(bends: Float32Array, finer: number, across: number, down: number) {
+function* crumpled(
+  bends: Float32Array,
+  finer: number,
+  across: number,
+  down: number,
+): Steps<Float32Array> {
   if (finer === 1) return bends;
   const each = SHEETS.length * 2;
   const small = new Float32Array(bends.length);
@@ -111,6 +117,7 @@ function crumpled(bends: Float32Array, finer: number, across: number, down: numb
     return Math.min(many - 1.001, round < many - 1 ? round : 2 * (many - 1) - round);
   };
   for (let y = 0; y < down; y++) {
+    if (y % 16 === 0) yield;
     const fromY = back(y, down);
     const fy = fromY % 1;
     for (let x = 0; x < across; x++) {
@@ -149,7 +156,7 @@ function* startOf(across: number, down: number, hung: Hung): Steps<Start> {
   const bright = new Float32Array(across * down);
   const runs = new Float32Array(across * down * 2);
   for (let y = 0; y < down; y++) {
-    if (y % 12 === 0) yield;
+    if (y % 4 === 0) yield;
     for (let x = 0; x < across; x++) {
       const at = y * across + x;
       // What hardly shines has no folds that could be seen.
@@ -175,7 +182,7 @@ function* drawn(
   const each = SHEETS.length * 2;
   const bent = new Float32Array(across * down * 2);
   for (let y = 0; y < down; y++) {
-    if (y % 6 === 0) yield;
+    if (y % 2 === 0) yield;
     for (let x = 0; x < across; x++) {
       const at = y * across + x;
       if ((bright[at] as number) < FAINTEST) continue;
@@ -213,34 +220,39 @@ function* drawn(
 }
 
 /** The light of a lobe's folded sheets, on a grid of `size`. */
-export function* veilOf(size: Size, all: Float32Array, hung: Hung): Steps<Float32Array> {
+export function* veilOf(
+  size: Size,
+  all: Float32Array,
+  hung: Hung,
+  small: boolean,
+): Steps<Float32Array> {
   const { wide, high } = size;
   const [across, down] = [wide / EACH + 1, high / EACH + 1];
   const start = yield* startOf(across, down, hung);
   const { bright } = start;
-  const bends = crumpled(all, hung.finer, across, down);
-  yield;
+  const bends = yield* crumpled(all, hung.finer, across, down);
   const light = new Float32Array(wide * high);
-  const rays = (EACH / RAYS) ** 2;
+  const many = small ? RAYS.small : RAYS.fine;
+  const rays = (EACH / many) ** 2;
   for (const [n, { share }] of SHEETS.entries()) {
     const bent = yield* drawn(bends, n, start, across, down);
     for (let y = 0; y < down - 1; y++) {
-      if (y % 6 === 0) yield;
+      if (y % 2 === 0) yield;
       for (let x = 0; x < across - 1; x++) {
         const a = y * across + x;
         const [b, c, d] = [a + 1, a + across, a + across + 1];
         const [l0, l1] = [bright[a] as number, bright[b] as number];
         const [l2, l3] = [bright[c] as number, bright[d] as number];
         if (Math.min(l0, l1, l2, l3) < FAINTEST) continue;
-        for (let j = 0; j < RAYS; j++) {
-          const fy = (j + 0.5) / RAYS;
+        for (let j = 0; j < many; j++) {
+          const fy = (j + 0.5) / many;
           const bend = (one: number, two: number) =>
             (bent[one] as number) * (1 - fy) + (bent[two] as number) * fy;
           const [left, right] = [bend(a * 2, c * 2), bend(b * 2, d * 2)];
           const [upper, lower] = [bend(a * 2 + 1, c * 2 + 1), bend(b * 2 + 1, d * 2 + 1)];
           const [from, to] = [l0 * (1 - fy) + l2 * fy, l1 * (1 - fy) + l3 * fy];
-          for (let i = 0; i < RAYS; i++) {
-            const fx = (i + 0.5) / RAYS;
+          for (let i = 0; i < many; i++) {
+            const fx = (i + 0.5) / many;
             const gx = (x + fx) * EACH + left + (right - left) * fx - 0.5;
             const gy = (y + fy) * EACH + upper + (lower - upper) * fx - 0.5;
             if (!(gx >= 0 && gy >= 0 && gx < wide - 1 && gy < high - 1)) continue;

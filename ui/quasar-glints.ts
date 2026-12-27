@@ -32,6 +32,9 @@ const NOVA = { first: 60_000, each: 2300, often: 0.9, least: 220, most: 300 } as
 /** From how bright on a star of the sky never quite rests. */
 const BRIGHT = 0.75;
 
+/** Fainter than this, nothing is seen of a light. */
+const FAINTEST = 0.01;
+
 /** The four places beside one. */
 const ROUND = [
   [1, 0],
@@ -179,17 +182,31 @@ export function glintsOf(
     );
   };
 
-  /** A light with its soft edge, and its cross if it is bright. */
-  const shine = ({ x, y, color, arms }: Omit<Glint, "swell">, much: number) => {
-    now.drop(x, y, much, color);
+  /** A light between four pixels with its soft edge, and its cross if it is bright. */
+  const shine = (x: number, y: number, { color, arms }: Glint, much: number) => {
     // Most are a soft point, and only the strongest have a cross.
     const beside = Math.min(0.7, much) * 0.36;
-    for (const [dx, dy] of ROUND) {
-      now.drop(x + dx, y + dy, beside, color);
-      now.drop(x + dx + dy, y + dy - dx, beside * 0.4, color);
-      for (let k = 2; k <= arms; k++)
-        now.drop(x + dx * k, y + dy * k, (much * 0.34) / k ** 1.4, color);
+    const [i, j] = [Math.floor(x - 0.5), Math.floor(y - 0.5)];
+    const [fx, fy] = [x - 0.5 - i, y - 0.5 - j];
+    // How much of the point itself is in each of four rows or columns, and how much of the
+    // two points beside it.
+    for (let row = 0; row < 4; row++) {
+      const own = row === 1 ? 1 - fy : row === 2 ? fy : 0;
+      const next = row % 2 === 0 ? 1 - fy : fy;
+      const v = j - 1 + row;
+      if (v < 0 || v >= height) continue;
+      for (let column = 0; column < 4; column++) {
+        const u = i - 1 + column;
+        if (u < 0 || u >= width) continue;
+        const mine = column === 1 ? 1 - fx : column === 2 ? fx : 0;
+        const other = column % 2 === 0 ? 1 - fx : fx;
+        const edge = other * own + mine * next + 0.4 * other * next;
+        now.add(v * width + u, much * mine * own + beside * edge, color);
+      }
     }
+    for (let k = 2; k <= arms; k++)
+      for (const [dx, dy] of ROUND)
+        now.drop(x + dx * k, y + dy * k, (much * 0.34) / k ** 1.4, color);
   };
   /** Gives a star's pixel more of its own light, or less: only of what it has over the one
    * `beside` it, so that a galaxy behind it stays as it is. */
@@ -203,10 +220,10 @@ export function glintsOf(
   const light = (tick: number) => {
     now.clear();
     for (const glint of glints) {
-      const glow = glowOf(glint.swell, tick, glint.rises);
-      if (glow <= 0.01) continue;
+      const much = glint.much * glowOf(glint.swell, tick, glint.rises);
+      if (much <= FAINTEST) continue;
       const [x, y] = glint.goes?.(tick) ?? [glint.x, glint.y];
-      shine({ ...glint, x, y }, glint.much * glow);
+      shine(x, y, glint, much);
     }
     for (const { lamp, one, arms } of restless) {
       const much = 0.42 * wander(tick, 9, one) + 0.3 * wander(tick, 31, one + 90) - 0.12;

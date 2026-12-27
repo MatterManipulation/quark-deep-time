@@ -7,6 +7,7 @@ import { PARTS } from "./quasar-over.ts";
 import type { Place } from "./quasar-place.ts";
 import { levelFor } from "./quasar-plate.ts";
 import { radioOf, sine } from "./quasar-radio.ts";
+import { shows } from "./quasar-stream.ts";
 import { smooth } from "./scene-noise.ts";
 import type { Steps } from "./steps.ts";
 
@@ -60,6 +61,8 @@ export function lightOf(place: Place, { kinds, glow, dark }: Inks) {
     const fades = 1 - 0.35 * smooth(10, 15, hour);
     const shining = near > 0.25 && gone < 8;
     const falls = COLD * cooled(hour);
+    const hasGas = shining || falls > 0;
+    const isTorn = shows(hour) > 0;
     const echo = (tick % ECHO.ticks) / ECHO.ticks;
     const { star, amber, ember, young, gas: teal, cold: rose, hot: blue, jet: blaze } = kinds;
     const [leanC, leanS] = [Math.cos(DUST.lean), Math.sin(DUST.lean)];
@@ -85,25 +88,24 @@ export function lightOf(place: Place, { kinds, glow, dark }: Inks) {
         const far = u * u + v * v;
 
         // The galaxy's old stars, and its heart.
-        const along = u * bodyC + v * bodyS;
-        const over = (v * bodyC - u * bodyS) / BODY.flat;
-        const root = Math.sqrt(Math.sqrt(along * along + over * over)) * (LIGHT.steps / LIGHT.to);
-        let [body, pale] = [0, 0];
-        if (root < LIGHT.steps) {
-          const k = root | 0;
-          body =
-            (starlight[k] as number) +
-            ((starlight[k + 1] as number) - (starlight[k] as number)) * (root - k);
-          const sx = u * shells.per + shells.wide / 2 - 0.5;
-          const sy = v * shells.per + shells.high / 2 - 0.5;
-          if (sx >= 0 && sy >= 0 && sx < shells.wide - 1 && sy < shells.high - 1) {
+        let body = 0;
+        const sx = u * shells.per + shells.wide / 2 - 0.5;
+        const sy = v * shells.per + shells.high / 2 - 0.5;
+        if (sx >= 0 && sy >= 0 && sx < shells.wide - 1 && sy < shells.high - 1) {
+          const along = u * bodyC + v * bodyS;
+          const over = (v * bodyC - u * bodyS) / BODY.flat;
+          const root = Math.sqrt(Math.sqrt(along * along + over * over)) * (LIGHT.steps / LIGHT.to);
+          if (root < LIGHT.steps) {
+            const k = root | 0;
+            const own =
+              (starlight[k] as number) +
+              ((starlight[k + 1] as number) - (starlight[k] as number)) * (root - k);
             const at = (sy | 0) * shells.wide + (sx | 0);
-            const [gx, gy] = [sx - (sx | 0), sy - (sy | 0)];
-            body *= between(shells.data, shells.wide, at, gx, gy);
-          } else body = 0;
-          body = Math.max(0, body * open - 0.012);
-          pale = smooth(0.05, 0.5, body);
+            const shell = between(shells.data, shells.wide, at, sx - (sx | 0), sy - (sy | 0));
+            body = Math.max(0, own * shell * open - 0.012);
+          }
         }
+        const pale = body > 0 ? smooth(0.05, 0.5, body) : 0;
         const isNear = far < HEART;
         const lamp = isNear ? power * 0.6 * Math.exp(-far / 0.12) : 0;
         // The heart itself is so bright that it burns through.
@@ -112,15 +114,21 @@ export function lightOf(place: Place, { kinds, glow, dark }: Inks) {
           : 0;
 
         // What of it comes through the dust, the white light first.
-        let [t0, t1, t2] = [1, 1, 1];
+        let t0 = 1;
+        let t1 = 1;
+        let t2 = 1;
         const px = (u * leanC + v * leanS) * dust.per + dust.wide / 2 - 0.5;
         const py = (v * leanC - u * leanS) * dust.per + dust.high / 2 - 0.5;
         if (px >= 0 && py >= 0 && px < dust.wide - 1 && py < dust.high - 1) {
           const at = ((py | 0) * dust.wide + (px | 0)) * 3;
           const under = at + dust.wide * 3;
-          const [gx, gy] = [px - (px | 0), py - (py | 0)];
+          const gx = px - (px | 0);
+          const gy = py - (py | 0);
           const { data } = dust;
-          const [w0, w1, w2, w3] = [(1 - gx) * (1 - gy), gx * (1 - gy), (1 - gx) * gy, gx * gy];
+          const w0 = (1 - gx) * (1 - gy);
+          const w1 = gx * (1 - gy);
+          const w2 = (1 - gx) * gy;
+          const w3 = gx * gy;
           t0 =
             (data[at] as number) * w0 +
             (data[at + 3] as number) * w1 +
@@ -139,8 +147,9 @@ export function lightOf(place: Place, { kinds, glow, dark }: Inks) {
         }
         // Gas that the engine's light has reached.
         const cover = level[x] as number;
-        let [shines, glows] = [0, 0];
-        if (shining || falls > 0) {
+        let shines = 0;
+        let glows = 0;
+        if (hasGas) {
           const p = dx * way.dx + dy * way.dy;
           const below = lens * way.aside + p * way.toward;
           if (below > lens * 0.1) {
@@ -151,7 +160,8 @@ export function lightOf(place: Place, { kinds, glow, dark }: Inks) {
             if (gx >= 0 && gy >= 0 && gx < gas.wide - 1 && gy < gas.high - 1) {
               const at = ((gy | 0) * gas.wide + (gx | 0)) * 2;
               const under = at + gas.wide * 2;
-              const [fx, fz] = [gx - (gx | 0), gy - (gy | 0)];
+              const fx = gx - (gx | 0);
+              const fz = gy - (gy | 0);
               const { data } = gas;
               shines =
                 ((data[at] as number) * (1 - fx) + (data[at + 2] as number) * fx) * (1 - fz) +
@@ -181,28 +191,33 @@ export function lightOf(place: Place, { kinds, glow, dark }: Inks) {
         const cell = row + ((x / CELL) | 0);
         const fx = (x % CELL) / CELL;
         const haze = between(hot, wide, cell, fx, fy) * (1 - 0.8 * cover) * t1;
-        const softX = x / soft;
-        const at = softRow + (softX | 0);
-        const tx = softX - (softX | 0);
-        const torn = between(stars, across, at, tx, ty);
-        const dwarf = torn / (1 + 0.9 * torn);
-        const chill = between(cold, across, at, tx, ty) * t1;
+        let torn = 0;
+        let chill = 0;
+        if (isTorn) {
+          const softX = x / soft;
+          const at = softRow + (softX | 0);
+          const tx = softX - (softX | 0);
+          torn = between(stars, across, at, tx, ty);
+          torn /= 1 + 0.9 * torn;
+          chill = between(cold, across, at, tx, ty) * t1;
+        }
         const to = i * PARTS;
-        for (let c = 0; c < 3; c++)
-          light[to + c] = Math.max(
-            0,
+        const pales = white + torn;
+        const lit = shines * (0.3 + 0.7 * t1);
+        for (let c = 0; c < 3; c++) {
+          let sum =
             (still[o + c] as number) * t1 +
-              (sparks[o + c] as number) +
-              (white + dwarf) * (star[c] as number) +
-              gold * (amber[c] as number) +
-              red * (ember[c] as number) +
-              haze * (blue[c] as number) +
-              blazes * (blaze[c] as number) +
-              shines * (0.3 + 0.7 * t1) * (teal[c] as number) +
-              glows * (rose[c] as number) +
-              chill * (young[c] as number) +
-              (radio[x * 3 + c] as number),
-          );
+            (sparks[o + c] as number) +
+            haze * (blue[c] as number) +
+            (radio[x * 3 + c] as number) +
+            pales * (star[c] as number) +
+            gold * (amber[c] as number) +
+            red * (ember[c] as number);
+          if (isNear) sum += blazes * (blaze[c] as number);
+          if (hasGas) sum += lit * (teal[c] as number) + glows * (rose[c] as number);
+          if (isTorn) sum += chill * (young[c] as number);
+          light[to + c] = Math.max(sum, 0);
+        }
         if (!dark) light[to + 3] = (1 - t1) * smooth(0.03, 0.3, body);
       }
     }

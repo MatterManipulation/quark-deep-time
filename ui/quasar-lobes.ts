@@ -124,12 +124,13 @@ function drawnOut(fronts: Float32Array): Float32Array {
 
 /** The table's light, with its front worn, and spread: old gas rises and widens, and what
  * was all in its head fills it. */
-function shaped(flat: Float32Array, { worn, spread, head }: Been): Float32Array {
+function* shaped(flat: Float32Array, { worn, spread, head }: Been): Steps<Float32Array> {
   const { wide, high } = GRID;
   const coarse = new Float32Array(wide * high);
   const fronts = endsOf(flat);
   const out = drawnOut(fronts);
   for (let y = 0; y < high; y++) {
+    if (y % 16 === 0) yield;
     // Nothing of it may end where the grid does.
     const ends = smooth(0, 9, Math.min(y, high - 1 - y));
     const from = high / 2 + (y - high / 2) * (1 - 0.22 * spread) + spread * head.aside;
@@ -185,27 +186,36 @@ const RUNS_NOWHERE = 12;
 
 /** The lobe's light: a smooth glow, the folded sheets that hang in it, and a small hot spot
  * where the jet strikes its front. */
-function* lightOf({ coarse: flat, along, aslant }: Frame, been: Been): Steps<Float32Array> {
+function* lightOf(
+  { coarse: flat, along, aslant }: Frame,
+  been: Been,
+  small: boolean,
+): Steps<Float32Array> {
   const { wide, high } = GRID;
-  const coarse = shaped(flat, been);
+  const coarse = yield* shaped(flat, been);
   yield;
   const fronts = endsOf(coarse);
   const tip = struckAt(coarse, fronts);
   const place = (at: number) => (at + 0.5) / FINER - 0.5;
-  const veil = yield* veilOf(FINE, yield* bends.steps(), {
-    finer: been.finer,
-    bright: (x, y) => between(coarse, wide, high, place(x), place(y)),
-    run: (x, y) => {
-      const [fx, fy] = [(place(x) + 0.5) / 2 - 0.5, (place(y) + 0.5) / 2 - 0.5];
-      const more = between(along, FIELD.wide, FIELD.high, fx, fy);
-      const lean = between(aslant, FIELD.wide, FIELD.high, fx, fy);
-      const sure = Math.hypot(more, lean) + RUNS_NOWHERE;
-      return [more / sure, lean / sure];
+  const veil = yield* veilOf(
+    FINE,
+    yield* bends.steps(),
+    {
+      finer: been.finer,
+      bright: (x, y) => between(coarse, wide, high, place(x), place(y)),
+      run: (x, y) => {
+        const [fx, fy] = [(place(x) + 0.5) / 2 - 0.5, (place(y) + 0.5) / 2 - 0.5];
+        const more = between(along, FIELD.wide, FIELD.high, fx, fy);
+        const lean = between(aslant, FIELD.wide, FIELD.high, fx, fy);
+        const sure = Math.hypot(more, lean) + RUNS_NOWHERE;
+        return [more / sure, lean / sure];
+      },
     },
-  });
+    small,
+  );
   const light = new Float32Array(FINE.wide * FINE.high);
   for (let y = 0; y < FINE.high; y++) {
-    if (y % 12 === 0) yield;
+    if (y % 4 === 0) yield;
     const gy = place(y);
     const row = Math.min(high - 2, Math.max(0, Math.floor(gy)));
     const front = lerp(fronts[row] as number, fronts[row + 1] as number, gy - row);
@@ -267,7 +277,7 @@ const SPREAD = 25;
 export const HOURS = [...FRAMES.filter(({ side }) => side === 0).map(({ hour }) => hour), SPREAD];
 
 /** The `n`th moment of the near lobe (`side` 0) or of the far one. */
-export function* momentOf(side: number, n: number): Generator<void, Moment> {
+export function* momentOf(side: number, n: number, small: boolean): Steps<Moment> {
   const frames = (yield* table.steps()).filter((own) => own.side === side);
   const [frame, hour] = [frames[Math.min(n, frames.length - 1)], HOURS[n]];
   if (!frame || hour === undefined) throw new Error(`The far or near lobe has no moment ${n}.`);
@@ -280,5 +290,5 @@ export function* momentOf(side: number, n: number): Generator<void, Moment> {
     head: HEADS[side === 0 ? 0 : 1],
     finer: 1 + 0.45 * smooth(10, 15, hour),
   };
-  return { hour, long, path, shock, light: yield* lightOf(frame, been) };
+  return { hour, long, path, shock, light: yield* lightOf(frame, been, small) };
 }

@@ -7,7 +7,7 @@ import type { Steps } from "./steps.ts";
 /** A small galaxy that falls in overnight and is torn apart. Its stars and its cold gas are
  * followed one by one in the pull of the great galaxy and its own; the gas rubs against
  * itself, sinks to the heart, and wakes the engine. Lengths are the great galaxy's half-light
- * radii, times are hours of the day. */
+ * radii, times are hours of the story. */
 
 /** When it comes, how many stars and clouds of gas it has, and how long we follow them. */
 const FALLS = { from: 17.6, stars: 11000, gas: 7000, hours: 14 } as const;
@@ -20,6 +20,8 @@ const PULL = { speed: 2.9, soft: 0.45 } as const;
 const BODY = { size: 0.17, edge: 0.32, stir: 0.11 } as const;
 /** From when its stars come loose, and by when the last have, in hours after it comes. */
 const LOOSE = { from: 1.2, to: 11.5 } as const;
+/** One in so many of its stars is a bright cluster. */
+const CLUSTER = 19;
 /** What slows the small galaxy, and its loose gas, an hour. */
 const DRAG = { body: 0.045, gas: 0.3 } as const;
 
@@ -27,25 +29,28 @@ const DRAG = { body: 0.045, gas: 0.3 } as const;
 const START = { x: 7.4, y: 0, u: -0.4, v: 1.15 } as const;
 const PLANE = { a: [-0.78, 0.52, 0.35], b: [0.42, 0.78, -0.46], n: [0.45, 0.32, 0.8] } as const;
 
-const TOTAL = FALLS.stars + FALLS.gas;
+/** On a small stage each stands for so many of them, where many share a pixel anyway. */
+const FEWER = 2;
 
 /** Where each is at every so many steps, aside, down and toward us. */
-export function* streamOf(): Steps<Float32Array[]> {
+export function* streamOf(small: boolean): Steps<Float32Array[]> {
+  const fewer = small ? FEWER : 1;
+  const [many, total] = [FALLS.stars / fewer, (FALLS.stars + FALLS.gas) / fewer];
   const next = pixelArt.seeded(0x9b1d);
   const bell = () => next() + next() + next() + next() - 2;
-  const at = new Float32Array(TOTAL * 3);
-  const speed = new Float32Array(TOTAL * 3);
-  const lies = new Float32Array(TOTAL * 3);
-  const loose = new Float32Array(TOTAL);
+  const at = new Float32Array(total * 3);
+  const speed = new Float32Array(total * 3);
+  const lies = new Float32Array(total * 3);
+  const loose = new Float32Array(total);
   const steps = Math.round(FALLS.hours / STEP);
-  for (let k = 0; k < TOTAL; k++) {
+  for (let k = 0; k < total; k++) {
     if (k % 4000 === 0) yield;
     const wide = BODY.size * (0.25 + 2.3 * next() ** 1.5);
     // A small spinning disc, seen aslant.
     for (const [c, flat] of [1.25, 0.75, 0.4].entries()) lies[k * 3 + c] = bell() * wide * flat;
     // They come loose in bursts, more at one time than at another, which leaves the stream
     // lumps and gaps.
-    let when = next() ** (k < FALLS.stars ? 1 : 1.7);
+    let when = next() ** (k < many ? 1 : 1.7);
     when += 0.04 * Math.sin(when * 31 + 1) + 0.017 * Math.sin(when * 73);
     loose[k] = (LOOSE.from + (LOOSE.to - LOOSE.from) * when) / STEP;
   }
@@ -54,8 +59,8 @@ export function* streamOf(): Steps<Float32Array[]> {
   const frames: Float32Array[] = [];
   for (let step = 0; step <= steps; step++) {
     if (step % EVERY === 0) {
-      const seen = new Float32Array(TOTAL * 3);
-      for (let k = 0, i = 0; k < TOTAL; k++, i += 3) {
+      const seen = new Float32Array(total * 3);
+      for (let k = 0, i = 0; k < total; k++, i += 3) {
         const held = step < (loose[k] as number);
         const x = held ? mx + (lies[i] as number) : (at[i] as number);
         const y = held ? my + (lies[i + 1] as number) : (at[i + 1] as number);
@@ -70,7 +75,7 @@ export function* streamOf(): Steps<Float32Array[]> {
     const slow = 1 - DRAG.body * STEP;
     [mu, mv] = [(mu + mx * by) * slow, (mv + my * by) * slow];
     [mx, my] = [mx + mu * STEP, my + mv * STEP];
-    for (let k = 0, i = 0; k < TOTAL; k++, i += 3) {
+    for (let k = 0, i = 0; k < total; k++, i += 3) {
       const free = loose[k] as number;
       if (step < free) continue;
       if (step < free + 1) {
@@ -89,7 +94,7 @@ export function* streamOf(): Steps<Float32Array[]> {
       const [x, y, z] = [at[i] as number, at[i + 1] as number, at[i + 2] as number];
       const pull = toward(x * x + y * y + z * z);
       // Loose gas loses its speed to the gas it runs into.
-      const rub = k < FALLS.stars ? 1 : 1 - DRAG.gas * STEP * (0.35 + (k % 97) / 97);
+      const rub = k < many ? 1 : 1 - DRAG.gas * STEP * (0.35 + (k % 97) / 97);
       const u = ((speed[i] as number) + x * pull) * rub;
       const v = ((speed[i + 1] as number) + y * pull) * rub;
       const w = ((speed[i + 2] as number) + z * pull) * rub;
@@ -100,7 +105,7 @@ export function* streamOf(): Steps<Float32Array[]> {
       at[i + 1] = y + v * STEP;
       at[i + 2] = z + w * STEP;
     }
-    if (step % 2 === 0) yield;
+    yield;
   }
   return frames;
 }
@@ -132,17 +137,20 @@ export function lightStream(
   const place = Math.min(frames.length - 1.001, time / (STEP * EVERY));
   const [from, by] = [Math.floor(place), place % 1];
   const [a, b] = [frames[from], frames[from + 1]] as [Float32Array, Float32Array];
-  const each = (shows(hour) * unit * unit) / (3800 * cell * cell);
+  const total = a.length / 3;
+  const fewer = (FALLS.stars + FALLS.gas) / total;
+  const each = (fewer * shows(hour) * unit * unit) / (3800 * cell * cell);
   const glints = shows(hour) * Math.min(1, unit / 90) * smooth(0.5, 5, age);
-  for (let k = 0, o = 0; k < TOTAL; k++, o += 3) {
-    const isGas = k >= FALLS.stars;
+  for (let k = 0, o = 0; k < total; k++, o += 3) {
+    const isGas = k >= FALLS.stars / fewer;
     const at = (c: 0 | 1 | 2) =>
       (a[o + c] as number) + ((b[o + c] as number) - (a[o + c] as number)) * by;
     const near = away - at(2);
     if (near < away * 0.15) continue;
     const scale = lens / near;
     const [x, y] = [cx + at(0) * scale, cy + at(1) * scale];
-    if (k % 19 === 0) spark(x, y, glints * (0.06 + 0.5 * (((k * 7) % 113) / 113) ** 6), k);
+    if ((k * fewer) % CLUSTER < fewer)
+      spark(x, y, glints * (0.06 + 0.5 * (((k * 7) % 113) / 113) ** 6), k);
     const [px, py] = [x / cell - 1, y / cell - 1];
     const [i, j] = [Math.floor(px), Math.floor(py)];
     if (i < 0 || j < 0 || i >= wide - 3 || j >= high - 3) continue;

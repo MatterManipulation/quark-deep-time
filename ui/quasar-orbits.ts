@@ -7,8 +7,10 @@ import type { IsTurn } from "./quasar-rhythm.ts";
 import { seenAt } from "./quasar-view.ts";
 import { noise, smooth } from "./scene-noise.ts";
 
-/** They move in turns, one of so many at a paint: in that time none goes a pixel. */
-const TURNS = 8;
+/** They move in turns, one of so many at a paint, and the smaller the galaxy is on the stage
+ * the more: `far` is that number times the pixels a length of 1 has, so that between two
+ * turns none goes farther than a third of a pixel, or from close by a whole one. */
+const TURNS = { least: 8, most: 64, far: 730 } as const;
 
 /** How ragged a small cloud is at a place in it, 0 to 1: its own way, wherever it goes. */
 const ragged = ({ round }: Circling, own: number, dx: number, dy: number) =>
@@ -42,11 +44,12 @@ export function orbitsOf(place: Place, kinds: Inks["kinds"], { patch }: Over) {
     const { young, nests, flecks } = place.galaxy.get();
     // Far away, many share a pixel.
     const near = Math.min(1, (eye.unit / 130) ** 0.8);
+    const turns = Math.round(Math.min(TURNS.most, Math.max(TURNS.least, TURNS.far / eye.unit)));
     let k = 0;
     /** Takes one off the stage, and gives what it lays there next, if it is its turn. */
     const lift = () => {
       const one = k++;
-      if (!isTurn(one, TURNS)) return;
+      if (!isTurn(one, turns)) return;
       laid[one] ??= patch();
       const mine = laid[one];
       mine.clear();

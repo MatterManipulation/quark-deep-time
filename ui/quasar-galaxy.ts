@@ -76,17 +76,18 @@ const ridge = (value: number) => Math.max(0, 1 - Math.abs(2 * value - 1) * 1.7) 
 /** The disc from straight above, by the way round and by the logarithm of the distance: how
  * thick the dust is. Its clouds are drawn out along their way round, and torn into threads. */
 const FLAT = { wide: 1344, high: 384, from: Math.log(0.1), to: Math.log(2.3) } as const;
-const discOf = keep(function* () {
-  const disc = new Float32Array(FLAT.wide * FLAT.high);
-  for (let j = 0; j < FLAT.high; j++) {
+function* discOf(coarser: number): Steps<Float32Array> {
+  const [wide, high] = [FLAT.wide / coarser, FLAT.high / coarser];
+  const disc = new Float32Array(wide * high);
+  for (let j = 0; j < high; j++) {
     if (j % 4 === 0) yield;
-    const deep = lerp(FLAT.from, FLAT.to, j / FLAT.high);
+    const deep = lerp(FLAT.from, FLAT.to, j / high);
     const r = Math.exp(deep);
     // It is thickest in a broad ring and thins toward its rim, where only shreds are left.
     const rim = smooth(1.0, 2.15, r);
     const ringed = smooth(0.1, 0.24, r) * (1 - 0.62 * rim) * (0.62 + 0.38 * smooth(0.3, 0.8, r));
-    for (let i = 0; i < FLAT.wide; i++) {
-      const a = (i / FLAT.wide) * 20 + deep * 5;
+    for (let i = 0; i < wide; i++) {
+      const a = (i / wide) * 20 + deep * 5;
       const bend = layered(a, deep * 5 + 9, 20, 2, 11) - 0.5;
       const cloud = layered(a + bend, deep * 6.5 + 1.4 * bend + 20, 20, 4, 13);
       // Each finer thread keeps to a broader one and branches off it.
@@ -95,22 +96,29 @@ const discOf = keep(function* () {
       const wisp = ridge(noise(a * 11, deep * 36 + 60, 220, 21));
       const torn = thread * (0.45 + 0.55 * twig * (0.4 + 0.6 * wisp)) + 0.35 * twig * wisp;
       const holds = smooth(0.3 + 0.24 * rim, 0.66 + 0.12 * rim, cloud);
-      disc[j * FLAT.wide + i] =
+      disc[j * wide + i] =
         ringed *
         (0.42 * holds + 1.5 * holds * torn + 1.3 * smooth(0.56, 0.8, cloud) * (0.4 + torn));
     }
   }
   return disc;
-});
+}
+/** On a phone the galaxy is never seen closer than at a quarter of its finest, so a small
+ * stage makes it so many times coarser. */
+const SMALLER = 2;
+const [fineDisc, smallDisc] = [keep(() => discOf(1)), keep(() => discOf(SMALLER))];
 
 const lerp = (from: number, to: number, by: number) => from + (to - from) * by;
 
 /** How far each kind of light gets through the same dust, the bluest first. */
 const STOPS = [1.75, 0.78, 0.3] as const;
 
-function* dustOf(): Steps<Plate> {
-  const disc = yield* discOf.steps();
-  const [wide, high] = [DUST.along, DUST.across].map((far) => Math.round(far * DUST.fine) * 2) as [
+function* dustOf(small: boolean): Steps<Plate> {
+  const disc = yield* (small ? smallDisc : fineDisc).steps();
+  const coarser = small ? SMALLER : 1;
+  const fine = DUST.fine / coarser;
+  const [round, rows] = [FLAT.wide / coarser, FLAT.high / coarser];
+  const [wide, high] = [DUST.along, DUST.across].map((far) => Math.round(far * fine) * 2) as [
     number,
     number,
   ];
@@ -123,11 +131,11 @@ function* dustOf(): Steps<Plate> {
     deep: Math.tan(tilt),
     at: Math.log(r),
   }));
-  const PER = (FLAT.high - 1) / (FLAT.to - FLAT.from);
+  const PER = (rows - 1) / (FLAT.to - FLAT.from);
   for (let y = 0; y < high; y++) {
     if (y % 3 === 0) yield;
     for (let x = 0; x < wide; x++) {
-      const [p, q] = [(x + 0.5 - wide / 2) / DUST.fine, (y + 0.5 - high / 2) / DUST.fine];
+      const [p, q] = [(x + 0.5 - wide / 2) / fine, (y + 0.5 - high / 2) / fine];
       const far = Math.hypot(p, q);
       if (far > 2.4) continue;
       const [u, v] = [p * c - q * s, p * s + q * c];
@@ -151,19 +159,15 @@ function* dustOf(): Steps<Plate> {
         const own = 1 - Math.abs(place - at) / RING_STEP;
         if (own <= 0) continue;
         const j = (place - FLAT.from) * PER;
-        if (j < 0 || j >= FLAT.high - 1) continue;
+        if (j < 0 || j >= rows - 1) continue;
         const turn = Math.atan2(b * flat, a) / (Math.PI * 2);
-        const i = (turn - Math.floor(turn)) * FLAT.wide;
+        const i = (turn - Math.floor(turn)) * round;
         const [i0, j0] = [i | 0, j | 0];
         const [fi, fj] = [i - i0, j - j0];
-        const [k0, k1] = [
-          j0 * FLAT.wide + (i0 % FLAT.wide),
-          j0 * FLAT.wide + ((i0 + 1) % FLAT.wide),
-        ];
+        const [k0, k1] = [j0 * round + (i0 % round), j0 * round + ((i0 + 1) % round)];
         const thick =
           ((disc[k0] as number) * (1 - fi) + (disc[k1] as number) * fi) * (1 - fj) +
-          ((disc[k0 + FLAT.wide] as number) * (1 - fi) + (disc[k1 + FLAT.wide] as number) * fi) *
-            fj;
+          ((disc[k0 + round] as number) * (1 - fi) + (disc[k1 + round] as number) * fi) * fj;
         // How much of the starlight is behind it: nearly all where it passes before the heart.
         const z = b * deep;
         const behind = 0.5 + (0.5 * z) / Math.sqrt(z * z + 0.3 * far * far + 0.02);
@@ -179,7 +183,7 @@ function* dustOf(): Steps<Plate> {
       plate[o + 2] = red;
     }
   }
-  return yield* plateOf(plate, wide, high, { parts: 3, fine: DUST.fine });
+  return yield* plateOf(plate, wide, high, { parts: 3, fine });
 }
 
 /** The shells of stars a small galaxy leaves that falls in nearly straight: each is the
@@ -200,14 +204,18 @@ function* shellsOf(): Steps<Plate> {
     for (let x = 0; x < side; x++) {
       const [u, v] = [(x + 0.5) / SHELLS.fine - SHELLS.out, (y + 0.5) / SHELLS.fine - SHELLS.out];
       const far = Math.hypot(u, v);
+      if (far >= SHELLS.out) continue;
       const angle = Math.atan2(v, u);
       const broad = layered(u * 0.7 + 30, v * 0.7 + 30, 256, 3, 41) - 0.5;
       let more = 0.55 * broad * smooth(0.6, 2.5, far);
       for (const { r, at, open, bright, seed } of shells) {
+        // However it bends, it doesn't come here.
+        if (far < 0.49 * r || far > 1.23 * r) continue;
         const own = r * (1 + 0.34 * (layered(angle * 1.1 + seed + 9, 3, 256, 2, 43) - 0.5));
         const off = (own - far) / own;
         if (off < -0.05 || off > 0.4) continue;
         const turn = Math.abs(Math.atan2(Math.sin(angle - at), Math.cos(angle - at)));
+        if (turn >= open + 0.35) continue;
         // Sharp here and washed out there.
         const soft = 0.012 + 0.05 * noise(angle * 2 + seed + 30, 5, 256, 45);
         const worn = smooth(0.3, 0.72, noise(angle * 3 + seed, far * 2, 256, 47));
@@ -243,8 +251,8 @@ export function circled({ ring, round, out, dx, dy }: Circling, tick: number) {
   };
 }
 
-export function* galaxyOf(): Steps<Galaxy> {
-  const dust = yield* dustOf();
+export function* galaxyOf(small: boolean): Steps<Galaxy> {
+  const dust = yield* dustOf(small);
   const shells = yield* shellsOf();
   const next = seeded(0x91a7);
   const bell = () => next() + next() + next() - 1.5;
