@@ -36,7 +36,7 @@ Today Andromeda hangs tilted across the sky, its dust and blue star clouds windi
 
 - **Morning.** At four it is today's sky. Through the working day Andromeda grows, until by three it reaches from edge to edge.
 - **Five o'clock.** From a quarter to four our own Milky Way comes in on the right. At five the two have just passed, and over the next half hour each draws the other out into long tails of stars.
-- **Evening.** They swing apart with a bridge of stars between them, fall back together from about eight, and by half past ten are one gold galaxy with a warped band of dust across it.
+- **Evening.** They swing apart with a bridge of stars between them, fall back together from about seven, and by half past ten are one gold galaxy with a warped band of dust across it.
 - **Night.** Triangulum falls through, and its stars hang round the new galaxy in faint, torn veils, called shells, that slowly come undone. Around midnight a small dwarf galaxy arrives and is drawn out into a wide, faint stream. The dust settles into a small dark disc and clears, and by four a great calm galaxy stands in a swarm of star clusters.
 
 The corner counts the years ahead. They pass slowly by day and through the encounter, and fast at night.
@@ -51,7 +51,7 @@ The first light, then gravity. The first stars clear the fog at dawn, and by mid
 
 ## Quasar
 
-In the morning the red clouds of a galaxy's last waking drift apart. After noon it tears a small neighbour into a stream, and at half past three its heart wakes and lights the gas around it. At five its jets break out and blow clouds far larger than the galaxy, and young stars catch along their edge. The clouds redden through the night.
+In the morning the red clouds of a galaxy's last waking drift apart. After noon it tears a small neighbour into a stream, and at half past three its heart wakes and lights the gas around it. At five its jets break out and blow clouds far larger than the galaxy, and young stars catch along their edge. They glow through the night and redden in the morning.
 
 ## Star nursery
 
@@ -95,7 +95,7 @@ Most of a day in them is quiet. The great moments come around five in the aftern
 
 ![Another world striking the young Earth, a wall of fire standing where they touch](.github/readme/impact.png)
 
-At other hours, a star is born in Star nursery on every hour, Island's lava pours into the sea under the stars from 20:30 to 23:00, and Supernova's blue heart is at its fullest around 8:00.
+At other hours, a star is born in Star nursery on almost every hour, Island's lava pours into the sea under the stars from 20:30 to 23:00, and Supernova's blue heart is at its fullest around 8:00.
 
 ## Three themes
 
@@ -125,7 +125,7 @@ The other seven are worked out from what has been seen or simulated, and say whe
 
 **Cosmic web.**
 
-- **Real**: gravity gathers it as you watch, [worked out in the quick way cosmologists do](https://arxiv.org/abs/1603.00476), from ripples as strong as [those Planck measured](https://arxiv.org/abs/1807.06209). The two clusters that meet at five do so in it, some five billion years from now. The first stars and galaxies cleared a fog of hydrogen, which [took about a billion years](https://arxiv.org/abs/2108.03699).
+- **Real**: gravity gathers it as you watch, [worked out in the quick way cosmologists do](https://arxiv.org/abs/1603.00476), from ripples as strong as [those Planck measured](https://arxiv.org/abs/1807.06209). The two clusters that meet at five do so in it, some six billion years from now. The first stars and galaxies cleared a fog of hydrogen, which [took about a billion years](https://arxiv.org/abs/2108.03699).
 - **Plausible**: where galaxies light up, which gas is hottest, and the finest threads.
 - **Licence**: the soft focus of what is near, a first light with stronger contrast, a web that runs ahead of the fog, the strength of the light where the clusters meet, and an end that becomes the next beginning.
 

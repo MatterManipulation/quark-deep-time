@@ -79,6 +79,8 @@ const SLICE = 8;
 /** How far the hour may go at a time and still not have leapt over the greatest birth, in
  * ticks. */
 const LEAP = 80;
+/** How many hours lie between two of the day's, the short way round the clock. */
+const apart = (a: number, b: number) => Math.abs(((a - b + 36) % 24) - 12);
 /** Ticks to a minute. */
 const MINUTE = 480;
 
@@ -617,7 +619,7 @@ function* compose(
   };
   /** Whether the hour leaps into, within, out of or over the greatest birth. */
   const leaps = (from: number, to: number) =>
-    Math.abs(to - from) * HOUR > LEAP && (stageOf(from) !== stageOf(to) || stageOf(to) === 1);
+    apart(to, from) * HOUR > LEAP && (stageOf(from) !== stageOf(to) || stageOf(to) === 1);
   /** Gives every pixel the light of the hour. */
   function* relight(still: boolean): Steps<void> {
     yield* lightAll(hour, still);
@@ -654,11 +656,10 @@ function* compose(
     },
     draw(now, still = false) {
       const told = tell(now);
-      const by = Math.abs(told - oldest);
       // Behind by more than a few minutes, as when the computer wakes or the hour is dragged
       // along, it catches up at once.
       const next = hourOf(told, now, still);
-      const whole = !(Math.min(by, 24 - by) < 0.1) || still !== held || leaps(hour, next);
+      const whole = !(apart(told, oldest) < 0.1) || still !== held || leaps(hour, next);
       held = still;
       if (!whole && !still && now % 2 !== 0) {
         refine(hour);

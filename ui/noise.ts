@@ -50,13 +50,6 @@ export function warped(x: number, y: number, seed: number, warp = 1.4, octaves =
   return fbm(x + warp * 2 * qx, y + warp * 2 * qy, seed, octaves);
 }
 
-/** Thin bright ridges where noise crosses its middle, in a warped field:
- * filaments, 0–1, with `sharpness` thinning them. */
-export function filaments(x: number, y: number, seed: number, sharpness = 3): number {
-  const n = warped(x, y, seed, 1.1, 4);
-  return (1 - Math.abs(2 * n - 1)) ** sharpness;
-}
-
 /** 0 below `from`, 1 above `to`, smooth between. */
 export function smooth(from: number, to: number, value: number): number {
   const t = Math.min(1, Math.max(0, (value - from) / (to - from)));

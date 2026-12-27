@@ -105,7 +105,7 @@ const outs = (at: Float32Array, [x, y, z]: readonly [number, number, number]) =>
 
 test("the pass draws each disc's rim out into tails and leaves its heart whole", () => {
   for (const galaxy of GALAXIES) {
-    const stars = starsOf(galaxy);
+    const stars = finish(starsOf(galaxy));
     const outsAt = (time: number) =>
       outs(finish(onward(stars, TIDE, time)).at, middleOf(galaxy.which, time));
     const share = (list: number[], held: (out: number) => boolean) =>

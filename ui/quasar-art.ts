@@ -34,9 +34,9 @@ const ROWS = 4;
 /** Where one of `parts` begins. */
 const share = (whole: number, part: number, parts: number) => Math.floor((whole * part) / parts);
 
-/** A galaxy wakes. Gas falls to its heart overnight, the engine there lights up, and two
- * jets blow lobes larger than the galaxy into the gas of its cluster; by evening it is
- * spent, and what it blew goes on rising, red and dim. Every light is worked out for itself
+/** A galaxy wakes. Gas falls to its heart after noon, the engine there lights up, and at five
+ * two jets blow lobes larger than the galaxy into the gas of its cluster; by the next morning
+ * it is spent, and what it blew goes on rising, red and dim. Every light is worked out for itself
  * first, and only then turned into a theme's inks. */
 export function createQuasar(
   palette: ThemePalette,

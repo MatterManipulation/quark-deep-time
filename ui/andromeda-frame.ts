@@ -97,8 +97,8 @@ const allNear = (which: string, key: number) =>
   );
 
 const bornStars = new Map<string, Stars>();
-function born(galaxy: Galaxy): Stars {
-  const stars = bornStars.get(galaxy.which) ?? starsOf(galaxy);
+function* born(galaxy: Galaxy): Work<Stars> {
+  const stars = bornStars.get(galaxy.which) ?? (yield* starsOf(galaxy));
   bornStars.set(galaxy.which, stars);
   return stars;
 }
@@ -208,7 +208,7 @@ export function framer(width: number, height: number, stage: Stage, light: Light
     const clusters: [number, number, number][] = [];
     for (const galaxy of GALAXIES) {
       const { which } = galaxy;
-      const own = born(galaxy);
+      const own = yield* born(galaxy);
       const place = view[which];
       const [ma, mb] = [middleOf(which, timeOf(from)), middleOf(which, timeOf(from + 1))];
       const m = [0, 1, 2].map(

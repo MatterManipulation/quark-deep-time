@@ -97,8 +97,10 @@ interface Picture {
   hides: Uint8Array;
 }
 
+/** How many hours lie between two of the day's, the short way round the clock. */
+const apart = (a: number, b: number) => Math.abs(((a - b + 36) % 24) - 12);
 const isNear = (one: Aim, tick: number, hour: number) =>
-  Math.abs(hour - one.hour) < LEAP.hours && Math.abs(tick - one.tick) <= LEAP.ticks;
+  apart(hour, one.hour) < LEAP.hours && Math.abs(tick - one.tick) <= LEAP.ticks;
 
 let skies: { key: string; sky: Kept<Sky> } | undefined;
 /** The sky for a size, the same in every theme. */

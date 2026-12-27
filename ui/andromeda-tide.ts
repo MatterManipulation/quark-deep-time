@@ -345,7 +345,7 @@ const MANY = 60000;
 
 /** A galaxy's stars as the tide starts to matter: a disc in balance, its old
  * stars with the random speeds they have, its gas almost none. */
-export function starsOf(galaxy: Galaxy): Stars {
+export function* starsOf(galaxy: Galaxy): Generator<void, Stars> {
   const { plane: p, mass, scale, long, gas } = galaxy;
   const count = 2 * MANY;
   const [at, speed, weight] = [
@@ -357,6 +357,7 @@ export function starsOf(galaxy: Galaxy): Stars {
   const bell = () => Math.sqrt(-2 * Math.log(1 - 0.9999 * next())) * Math.cos(2 * Math.PI * next());
   const path = orbit()[galaxy.which];
   for (let star = 0; star < count; star++) {
+    if (star % 4096 === 0) yield;
     const isCold = star >= MANY;
     // More stars are followed in the thin outskirts than lie there, each the
     // lighter: the tails are drawn from them.

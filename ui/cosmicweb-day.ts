@@ -21,7 +21,7 @@ const before = (far: number): Way => [0, HOME[1] * (1 + far / 28.5), HOME[2] * (
 
 /** The day tells 13.8 billion years and a future, but not evenly: the first billion lasts
  * until the morning, and today comes at half past three. The two great clusters that have
- * drawn nearer all day fall through each other at five, some five billion years on, and the
+ * drawn nearer all day fall through each other at five, some six billion years on, and the
  * evening hardly moves. */
 const KEYS: readonly Key[] = [
   { hour: 0, grown: 0.02, from: [-50, -6, 16], to: [0, 0, 0], roll: 0.1, zoom: 0.9 },
