@@ -5,13 +5,21 @@ import { createEarth, type Facing } from "./moonbirth-globe.ts";
 import { createImpact, FIRST, impact, LAST } from "./moonbirth-impact.ts";
 import { type Inks, inksOf, TONES } from "./moonbirth-inks.ts";
 import { createLife } from "./moonbirth-life.ts";
-import { mapsInSteps } from "./moonbirth-maps.ts";
+import { mapsFor } from "./moonbirth-maps.ts";
 import { createMelt } from "./moonbirth-melt.ts";
-import { type Ball, ballsAt, createBalls } from "./moonbirth-moons.ts";
+import {
+  type Ball,
+  ballsAt,
+  comesAt,
+  comesWide,
+  createBalls,
+  falls,
+  seenFrom,
+} from "./moonbirth-moons.ts";
 import { createRing, type Hides, ringInSteps } from "./moonbirth-ring.ts";
 import { createSky } from "./moonbirth-sky.ts";
 import { type Marks, stirring } from "./moonbirth-stir.ts";
-import { CLASH, type Moment, momentAt, SHOWN } from "./moonbirth-story.ts";
+import { BEHIND, CLASH, type Moment, momentAt, SHOWN, storyAt } from "./moonbirth-story.ts";
 import {
   after,
   angle,
@@ -19,6 +27,7 @@ import {
   type Turn,
   turned,
   unit,
+  type Vector,
   type View,
   viewOf,
 } from "./moonbirth-view.ts";
@@ -31,8 +40,8 @@ const { threshold } = pixelArt;
 /** How long the scene is prepared for at a time, in milliseconds: half a frame. */
 const SLICE = 8;
 /** In how many ticks the whole picture is made anew: before then nothing in it has gone much
- * farther than a pixel. */
-const TICKS = 96;
+ * farther than a pixel, which on a small stage takes it far longer. */
+const [TICKS, SMALL_TICKS] = [96, 240];
 /** How much of an hour a tick is, and a minute, which is all the clock tells. */
 const TICK = 1 / 28_800;
 const MINUTE = 1 / 60;
@@ -62,10 +71,10 @@ const spun = (turns: number): Turn => {
   );
 };
 
-/** The birth of the Moon in a day, seen from close by: another world grows in the young Earth's
- * sky and strikes it from nine to ten in the morning; the rock it throws up winds into a ring by
- * noon; the Moon gathers in it through the afternoon while both cool; it rains toward evening,
- * and at night the Earth is blue and the Moon silver, drawing away. */
+/** The birth of the Moon in a day, seen from close by: in the morning the Earth is blue and the last
+ * day's Moon draws away; about one, cloud and night close over it; another world grows in the young
+ * Earth's sky all afternoon and strikes it at five; the rock it throws up winds into a ring by eight,
+ * the Moon gathers in it until midnight, and both cool until it rains. */
 export function createMoonbirth(
   palette: ThemePalette,
   width: number,
@@ -88,16 +97,32 @@ export function createMoonbirth(
   /** The picture being made, a step at a time, and how many steps are taken at a tick. */
   let picture: Steps<void> | undefined;
   let rest: Steps<void> | undefined;
+  /** How many steps this picture has taken so far, how many the last one took, and how many are
+   * due: as many a tick as spread it evenly, and more once it turns out longer than the last. */
+  let [taken, took, due] = [0, 0, 0];
+  const ticks = small ? SMALL_TICKS : TICKS;
   const begin = (at: number) => {
     hour = at;
     begun = at;
     picture = (function* () {
-      yield* (yield* painter.steps()).paint(((at % 24) + 24) % 24);
+      const { ready, paint } = yield* painter.steps();
+      const own = ((at % 24) + 24) % 24;
+      yield* ready(own);
+      // What is made once and kept is no measure of the next picture.
+      [taken, due] = [0, 0];
+      yield* paint(own);
     })();
   };
-  const finish = () => {
-    while (picture && !picture.next().done);
+  /** Takes a step of the picture, and says whether there is more. */
+  const step = () => {
+    taken++;
+    if (picture && !picture.next().done) return true;
     picture = undefined;
+    took = taken;
+    return false;
+  };
+  const finish = () => {
+    while (step());
     shown = true;
   };
   return {
@@ -107,8 +132,7 @@ export function createMoonbirth(
       if (!picture) begin(hourAt(tick));
       const until = performance.now() + SLICE;
       while (performance.now() < until)
-        if (picture?.next().done) {
-          picture = undefined;
+        if (!step()) {
           shown = true;
           return false;
         }
@@ -138,9 +162,9 @@ export function createMoonbirth(
       }
       hour = now;
       if (!picture) begin(now);
-      const { steps, glint, ahead } = painter.get();
-      for (let k = Math.ceil(steps(hour) / TICKS); k > 0 && picture; k--)
-        if (picture.next().done) picture = undefined;
+      const { glint, ahead } = painter.get();
+      due += Math.max(took, taken) / ticks;
+      while (due >= 1 && step()) due--;
       glint(tick);
       calm = false;
       // What other hours need is made meanwhile, or the first of them would wait for it.
@@ -159,20 +183,29 @@ function* compose(
   height: number,
   small: boolean,
 ): Steps<{
-  steps(hour: number): number;
+  /** Makes what an hour needs that is kept from then on. */
+  ready(hour: number): Steps<void>;
   paint(hour: number): Steps<void>;
   glint(tick: number): void;
   leap(): void;
   ahead(): Steps<void>;
 }> {
   const sky = createSky(inks, width, height);
-  const earth = createEarth(inks, width);
-  const balls = createBalls(inks, width, height);
-  yield* impact.steps();
-  const run = createImpact();
-  const flow = createFlow(inks, run, width, height);
-  const hit = unit(run.theia(0.4));
-  const melt = createMelt(inks, run, width, height, hit);
+  const maps = mapsFor(small);
+  const earth = createEarth(inks, maps, width);
+  const balls = createBalls(inks, maps, width, height);
+  const falling = keep(function* () {
+    yield* impact.steps();
+    return createImpact();
+  });
+  const blast = keep(function* () {
+    const run = yield* falling.steps();
+    const hit = unit(run.theia(0.4));
+    const flow = createFlow(inks, maps, run, width, height);
+    const melt = createMelt(inks, run, width, height, small, hit);
+    yield* melt.ahead();
+    return { run, hit, flow, melt };
+  });
   const ring = keep(function* () {
     yield* ringInSteps();
     return createRing(inks, width, height);
@@ -190,7 +223,7 @@ function* compose(
   };
 
   /** Whether the Earth or another ball hides a place. */
-  const hiding = (view: View, others: readonly Ball[]): Hides => {
+  const hiding = (view: View, others: readonly Ball[], blown?: Hides): Hides => {
     const [ex, ey, ez] = view.earth;
     const own = ex * ex + ey * ey + ez * ez - 1;
     return (x, y, z) => {
@@ -202,12 +235,13 @@ function* compose(
         const far = z / at[2];
         if (far > 1 && Math.hypot(x / far - at[0], y / far - at[1]) < wide) return true;
       }
-      return flow.hides(x, y, z);
+      return blown ? blown(x, y, z) : false;
     };
   };
 
   /** The Earth as the blow has it, with all it throws up. */
   function* strike(now: Moment, view: View, time: number): Steps<Facing["struck"]> {
+    const { run, hit, flow, melt } = blast.get();
     const at = Math.max(FIRST, Math.min(LAST, time));
     const shapes = run.earth(at);
     yield;
@@ -216,7 +250,14 @@ function* compose(
     const whole = time < WHOLE;
     const bodies = run.bodies(at, whole);
     yield;
-    if (whole) yield* flow.lay(bodies, view, hit, time);
+    flow.clear();
+    melt.clear();
+    // Until they touch the other world is seen nearer by than the run has it.
+    const [comes, real] = [comesAt(now.hour, view, run, small), seenFrom(view, run.theia(at))];
+    const aside: Vector =
+      time < 0 ? [comes[0] - real[0], comes[1] - real[1], comes[2] - real[2]] : [0, 0, 0];
+    const seat = { at: comes, wide: comesWide(now.hour), aside };
+    if (whole) yield* flow.lay(bodies, view, hit, time, seat);
     const lamps =
       time > 0 ? yield* melt.lay(bodies, view, shapes.shape, time, now, wave, flow.hides) : [];
     return {
@@ -253,24 +294,32 @@ function* compose(
     }
   };
 
-  function* paint(hour: number): Steps<void> {
+  function* ready(clock: number): Steps<void> {
+    const now = momentAt(storyAt(clock));
+    if (falls(now)) yield* falling.steps();
+    if (SHOWN.blow(now)) yield* blast.steps();
+    if (SHOWN.blow(now) || SHOWN.ring(now)) yield* ring.steps();
+    yield* maps.steps(now);
+  }
+
+  function* paint(clock: number): Steps<void> {
+    const hour = storyAt(clock);
     const now = momentAt(hour);
     const time = CLASH(hour);
     const view = viewOf(width, height, small, now);
     const world = back(view.turn);
+    const run = falls(now) ? falling.get() : undefined;
     const others = SHOWN.worlds(now) ? ballsAt(now, view, run, small) : [];
-    flow.clear();
-    melt.clear();
+    const blown = SHOWN.blow(now) ? blast.get() : undefined;
     life.clear();
-    const flung = SHOWN.blow(now) || SHOWN.ring(now) ? yield* ring.steps() : undefined;
+    const flung = SHOWN.ring(now) ? ring.get() : undefined;
     flung?.clear();
     const facing: Facing = {
-      skin: after(spun((hour / 24) * TURNS), world),
-      winds: after(spun((hour / 24) * WINDS), world),
-      struck: SHOWN.blow(now) ? yield* strike(now, view, time) : undefined,
+      skin: after(spun((clock / 24) * TURNS), world),
+      winds: after(spun(((clock - BEHIND) / 24) * WINDS), world),
+      struck: blown ? yield* strike(now, view, time) : undefined,
     };
-    if (SHOWN.ring(now)) yield* flung?.lay(now, view, hiding(view, others), catches) ?? [];
-    yield* mapsInSteps(now);
+    if (flung) yield* flung.lay(now, view, hiding(view, others, blown?.flow.hides), catches);
     earth.begin();
     for (let y = 0; y < height; y++) {
       sky(light, y, now, (x, own, bright, color) =>
@@ -282,18 +331,18 @@ function* compose(
       marks.lives.fill(0);
       round.fill(0);
       for (let x = 0; x < width; x++) without[x] = light[x * 3] as number;
-      melt.behind(light, y);
+      blown?.melt.behind(light, y);
       deep.fill(Number.POSITIVE_INFINITY);
       earth.row(light, y, view, now, facing, deep, marks);
       for (const [n, ball] of others.entries())
         balls(light, y, view, now, ball, n, deep, marks, round);
       for (let x = 0; x < width; x++)
         if ((deep[x] as number) < Number.POSITIVE_INFINITY) without[x] = light[x * 3] as number;
-      flow.row(light, y, view, now, deep, time);
+      blown?.flow.row(light, y, view, now, deep, time);
       if (SHOWN.sheet(now)) flung?.sheet(light, y, view, now, deep, marks);
       flung?.over(light, y);
-      melt.before(light, y, deep);
-      if (SHOWN.blow(now)) streams(y, view);
+      blown?.melt.before(light, y, deep);
+      if (blown) streams(y, view);
       for (let x = 0; x < width; x++)
         words[y * width + x] = inks.ink(
           light[x * 3] as number,
@@ -307,14 +356,13 @@ function* compose(
     }
   }
   return {
-    /** About how many steps the picture of an hour takes. */
-    steps: (hour) => height + (SHOWN.blow(momentAt(((hour % 24) + 24) % 24)) ? 490 : 60),
+    ready,
     paint,
     glint: life.glint,
     leap: life.leap,
     *ahead() {
-      yield* mapsInSteps();
-      yield* melt.ahead();
+      yield* maps.steps();
+      yield* blast.steps();
       yield* ring.steps();
     },
   };

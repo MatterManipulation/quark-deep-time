@@ -9,8 +9,9 @@ import { clamp, type Vector, type View } from "./moonbirth-view.ts";
 import { smooth } from "./scene-noise.ts";
 import { keep, type Steps } from "./steps.ts";
 
-/** Grains to a body of the run, on a stage of so many pixels and more, and on the smallest. */
-const [GRAINS, FEWEST] = [60, 22];
+/** Grains to a body of the run, on a stage of so many pixels and more, on the least of others, and
+ * on a small one, where the whole blow is no wider than a few hundred pixels. */
+const [GRAINS, FEWEST, FEW] = [60, 22, 10];
 const FULL = 480_000;
 /** What a grain hides, in square radii of the Earth. */
 const HIDES = 0.011;
@@ -62,11 +63,14 @@ export function createMelt(
   run: ReturnType<typeof createImpact>,
   width: number,
   height: number,
+  small: boolean,
   hit: Vector,
 ) {
   const { heat, lights } = inks;
   const { rows, beside, body } = run;
-  const per = Math.max(FEWEST, Math.round(GRAINS * Math.min(1, (width * height) / FULL)));
+  const per = small
+    ? FEW
+    : Math.max(FEWEST, Math.round(GRAINS * Math.min(1, (width * height) / FULL)));
   const count = rows * per;
   // Before the Earth's middle and behind it, for it hides the one and not the other.
   const layers = [0, 1].map(() => new Float32Array(width * height * KINDS));

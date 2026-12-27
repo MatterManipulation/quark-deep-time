@@ -1,20 +1,9 @@
 import { pixelArt } from "@matter/ui";
-import { type createImpact, FIRST } from "./moonbirth-impact.ts";
+import type { createImpact } from "./moonbirth-impact.ts";
 import { type Inks, TONES } from "./moonbirth-inks.ts";
-import {
-  chipMap,
-  craterMap,
-  grained,
-  landMap,
-  noise3,
-  plateMap,
-  read,
-  spot,
-  unfold,
-  WIDE,
-} from "./moonbirth-maps.ts";
+import { grained, type Maps, noise3, spot, unfold } from "./moonbirth-maps.ts";
 import { type Marks, stirring } from "./moonbirth-stir.ts";
-import { CLASH, MOON, type Moment } from "./moonbirth-story.ts";
+import { CLASH, MADE, MOON, type Moment, STRUCK, TOUCH } from "./moonbirth-story.ts";
 import { back, clamp, type Turn, turned, type Vector, type View } from "./moonbirth-view.ts";
 import { smooth } from "./scene-noise.ts";
 
@@ -96,9 +85,15 @@ export interface Ball {
   lump: boolean;
   /** How far from round it is. */
   rough: number;
-  /** Shown only at so many places in all, while something else takes over from it. */
-  share: number;
+  /** How far something else has taken over from it, which has no rim where this has. */
+  gone: number;
 }
+
+/** Where a place in space is, as the eye sees it. */
+export const seenFrom = (view: View, p: Vector): Vector => {
+  const [x, y, z] = turned(view.turn, p);
+  return [x + view.earth[0], y + view.earth[1], z + view.earth[2]];
+};
 
 /** What stands where on the picture: a place as shares of it, and how far off, as a place in space. */
 const toward = (view: View, across: number, down: number, far: number): Vector => [
@@ -112,57 +107,123 @@ const between = (a: Vector, b: Vector, by: number): Vector => [
   mix(a[2], b[2], by),
 ];
 
+/** From when the other world leaves its place in the sky for the way it falls in the run. */
+const FALLS = 7.2;
+/** Whether the balls of an hour need the run. */
+export const falls = ({ hour }: Moment) => hour > FALLS && hour < MADE;
+type Run = ReturnType<typeof createImpact>;
+/** How wide the other world is as a ball, and as the skin round its bodies, in Earth radii. */
+const [OWN, SKINNED] = [0.545, 0.62];
+/** From how far out it seems to fall, in the run's time, on a wide stage and on a small one: from
+ * farther it would come in from past the picture's edge. */
+const [NEARBY, NEARER] = [0.6, 0.5];
+
+/** How much of a ball, by the square of its radius, is the rim that moves as it is taken over. */
+export const RIM = 0.2;
+
+/** Where the balls stand high in the picture, and what they are measured by. */
+const stands = (view: View, small: boolean) => ({
+  across: small ? 0.72 : 0.79,
+  down: small ? 0.17 : 0.24,
+  span: small ? view.width * 1.28 : Math.min(view.height, view.width * 0.8),
+});
+
+/** Where the other world is as it comes, seen by the eye: from where the last day's Moon was lost
+ * down to where the run has it as they touch. */
+export function comesAt(hour: number, view: View, run: Run | undefined, small: boolean): Vector {
+  const { across, down, span } = stands(view, small);
+  const place = toward(view, across, down, (OWN * view.lens) / (MOON.coming(hour) * span));
+  if (!run) return place;
+  const time = Math.min(0, CLASH(Math.max(8.2, hour)));
+  const most = small ? NEARER : NEARBY;
+  const real = seenFrom(view, run.theia(most * (Math.exp(time / most) - 1)));
+  return between(place, real, smooth(FALLS, TOUCH, hour));
+}
+/** How wide it seems then, in Earth radii. */
+export const comesWide = (hour: number) => mix(OWN, SKINNED, smooth(FALLS, STRUCK, hour));
+/** What the other world is like on its way. */
+export const comer = (hour: number) => ({
+  heat: 0.5 + 0.12 * smooth(6, 9, hour),
+  open: 0.1 + 0.12 * smooth(7, 8.9, hour),
+  scars: 0.5,
+});
+export type Skin = ReturnType<typeof comer>;
+
+/** What the ground of a ball is like at a place, after `groundAt`: its grain, how high it is, its
+ * craters, how near a crack is, and how hot it shines. */
+export const ground = { fine: 0, high: 0, scar: 0, edge: 0, melt: 0 };
+/** Looks at the ground of a ball at a place of the maps. On a small ball, less `sharp`, the finest
+ * cracks would only be noise. */
+export function groundAt(maps: Maps, u: number, v: number, skin: Skin, sharp: number) {
+  const { read } = maps;
+  const fine = grained(u * 1.3, v * 1.3);
+  const plates = maps.plate.get();
+  const chip = mix(0.3, read(maps.chip.get().crack, u, v), sharp);
+  const plate = read(plates.crack, u, v);
+  const high = read(maps.land.get(), u, v);
+  const spread =
+    0.6 * clamp(0.5 + 1.6 * (high - 0.5)) +
+    0.4 * mix(0.5, (plates.own[maps.at(u, v)] as number) / 255, sharp);
+  const open = skin.open * 1.5 - 0.25 - (spread - 0.5) * 0.9;
+  const edge = Math.min(plate * 1.5, 0.12 + chip * 0.8);
+  const gap = Math.max(0, open) * 0.8 + 0.02;
+  const bare = open > 0.9 ? 1 : 1 - smooth(gap * 0.5, gap * 1.15 + 0.05, edge);
+  ground.fine = fine;
+  ground.high = high;
+  ground.scar = skin.scars > 0 ? read(maps.crater.get(), u, v) - 0.5 : 0;
+  ground.edge = edge;
+  ground.melt =
+    skin.heat *
+    clamp(skin.open * 2.4) *
+    (bare * (1 + 0.25 * fine * sharp + 0.3 * (chip - 0.3) - 0.6 * smooth(0.3, 0.75, spread)) +
+      (1 - bare) * 0.45 * Math.exp(-edge / 0.16));
+}
+/** How high the ground stands there, in pixels, on a ball so many wide. */
+export const riseOf = (scars: number, pale: number, near: number) =>
+  (0.05 * ground.high +
+    0.06 * ground.scar * scars +
+    0.01 * ground.fine +
+    0.02 * Math.min(0.3, ground.edge) * (1 - pale)) *
+  near;
+/** How much more of the Sun a slope takes than the flat, by how high the places before it stood. */
+export const slopeOf = (rise: number, last: number, above: number, [sx, sy]: Vector) =>
+  Number.isNaN(last) || Number.isNaN(above)
+    ? 0
+    : Math.max(-0.7, Math.min(0.9, 1.5 * ((rise - last) * -sx + (rise - above) * sy)));
+export const dayOn = (facing: number, slope: number) =>
+  clamp(facing * 1.6 + 0.02) ** 0.8 * (1 + slope);
+/** How light rock is of itself. */
+export const rockOf = () => 0.2 + 0.22 * ground.high + 0.05 * ground.fine;
+/** From what width in pixels on a ball's finest cracks begin to show. */
+export const sharpness = (near: number) => smooth(20, 160, near);
+
 /** The balls beside the Earth at an hour: the world that is coming, then the clumps and the Moon. */
-export function ballsAt(
-  now: Moment,
-  view: View,
-  impact: ReturnType<typeof createImpact>,
-  small: boolean,
-): Ball[] {
+export function ballsAt(now: Moment, view: View, run: Run | undefined, small: boolean): Ball[] {
   const { hour } = now;
   const world = back(view.turn);
-  const seen = (p: Vector): Vector => {
-    const [x, y, z] = turned(view.turn, p);
-    return [x + view.earth[0], y + view.earth[1], z + view.earth[2]];
-  };
-  const [across, down] = small ? [0.72, 0.17] : [0.79, 0.24];
-  const span = small ? view.width * 1.28 : Math.min(view.height, view.width * 0.8);
-  if (hour < 9) {
-    const share = 1 - smooth(8.75, 8.95, hour);
-    if (share <= 0) return [];
-    // It comes in on the way it fell in the run, and before that from where the last day's Moon
-    // was lost.
-    const [p, q] = [impact.theia(FIRST), impact.theia(FIRST + 0.2)];
-    const t = CLASH(Math.max(8.2, hour));
-    const late = t < FIRST ? (t - FIRST) / 0.2 : 0;
-    const at = t < FIRST ? between(p, q, late) : impact.theia(t);
-    const px = MOON.coming(hour) * span;
-    const far = (0.545 * view.lens) / px;
-    const place = between(toward(view, across, down, far), seen(at), smooth(7.6, 8.7, hour));
+  const { across, down, span } = stands(view, small);
+  if (hour < MADE)
     return [
       {
-        at: place,
-        wide: 0.545,
+        ...comer(hour),
+        at: comesAt(hour, view, run, small),
+        wide: comesWide(hour),
         skin: world,
-        heat: 0.5 + 0.12 * smooth(6, 9, hour),
-        open: 0.1 + 0.12 * smooth(7, 8.9, hour),
-        // At midnight it is as pale as the Moon it follows on from.
+        // As the last day ends it is as pale as the Moon it follows on from.
         pale: smooth(5.4, 2.4, hour),
-        scars: 0.5,
         shines: 1 + 1.3 * smooth(5.4, 2.4, hour),
         ember: 0,
         lump: false,
         rough: 0,
-        share,
+        gone: smooth(STRUCK, MADE, hour),
       },
     ];
-  }
   const balls: Ball[] = [];
   if (hour > 12.4) {
     const leaves = smooth(16.6, 20, hour);
     for (const [n, { far, turn, wide, tone }] of clumpsAt(hour, now.round).entries()) {
       if (wide < 0.004) continue;
-      let at = seen([far * Math.cos(turn), far * Math.sin(turn), 0]);
+      let at = seenFrom(view, [far * Math.cos(turn), far * Math.sin(turn), 0]);
       // Drawn larger than it is, as a long lens would have it.
       let size = wide * 1.42;
       if (!n && leaves > 0) {
@@ -183,7 +244,7 @@ export function ballsAt(
         ember: 0.5 * now.heat * smooth(18, 15, hour),
         lump: n > 0,
         rough: n ? 0.45 : 0.7 * (1 - MOON.grown(hour)),
-        share: 1,
+        gone: 0,
       });
     }
   }
@@ -191,7 +252,7 @@ export function ballsAt(
 }
 
 /** Paints balls a row at a time into light. */
-export function createBalls(inks: Inks, width: number, height: number) {
+export function createBalls(inks: Inks, maps: Maps, width: number, height: number) {
   const { lights, heat } = inks;
   // How high each ball's ground stood in the row above.
   const risen = CLUMPS.map(() => new Float32Array(width).fill(Number.NaN));
@@ -207,12 +268,6 @@ export function createBalls(inks: Inks, width: number, height: number) {
     balls: Uint8Array,
   ) {
     const heights = risen[which] as Float32Array;
-    const [plates, chips, land, craters] = [
-      plateMap.get(),
-      chipMap.get(),
-      landMap.get(),
-      craterMap.get(),
-    ];
     const [bx, by, bz] = ball.at;
     const { lens } = view;
     const dy = (height / 2 - y - 0.5) / lens;
@@ -228,8 +283,7 @@ export function createBalls(inks: Inks, width: number, height: number) {
     const [k0, k1, k2] = ball.skin;
     const [ex, ey, ez] = [view.earth[0] - bx, view.earth[1] - by, view.earth[2] - bz];
     const away = Math.hypot(ex, ey, ez);
-    // On a small ball the finest cracks would only be noise.
-    const sharp = smooth(20, 160, near);
+    const sharp = sharpness(near);
     let last = Number.NaN;
     for (let x = from; x < to; x++) {
       const dx = (x + 0.5 - width / 2) / lens;
@@ -240,10 +294,10 @@ export function createBalls(inks: Inks, width: number, height: number) {
       heights[x] = Number.NaN;
       if (
         over <=
-          ball.rough *
-            ball.wide ** 2 *
-            noise3(((x - middle) / near) * 1.7 + 50 * ball.wide, ((y - 0.5) / near) * 1.7, 3) ||
-        (ball.share < 1 && hash(x, y) > ball.share)
+        ball.wide ** 2 *
+          (ball.gone * RIM +
+            ball.rough *
+              noise3(((x - middle) / near) * 1.7 + 50 * ball.wide, ((y - 0.5) / near) * 1.7, 3))
       ) {
         last = Number.NaN;
         continue;
@@ -261,46 +315,18 @@ export function createBalls(inks: Inks, width: number, height: number) {
         k2[0] * nx + k2[1] * ny + k2[2] * nz,
       );
       const { u, v } = spot;
-      const fine = grained(u * 1.3, v * 1.3);
-      const chip = mix(0.3, read(chips.crack, u, v), sharp);
-      const plate = read(plates.crack, u, v);
-      const high = read(land, u, v);
-      const scar = ball.scars > 0 ? read(craters, u, v) - 0.5 : 0;
-      const spread =
-        0.6 * clamp(0.5 + 1.6 * (high - 0.5)) +
-        0.4 * mix(0.5, (plates.own[(v | 0) * WIDE + (u | 0)] as number) / 255, sharp);
-      const open = ball.open * 1.5 - 0.25 - (spread - 0.5) * 0.9;
-      const edge = Math.min(plate * 1.5, 0.12 + chip * 0.8);
-      const gap = Math.max(0, open) * 0.8 + 0.02;
-      const bare = open > 0.9 ? 1 : 1 - smooth(gap * 0.5, gap * 1.15 + 0.05, edge);
-      const live = clamp(ball.open * 2.4);
-      const melt =
-        ball.heat *
-        live *
-        (bare * (1 + 0.25 * fine * sharp + 0.3 * (chip - 0.3) - 0.6 * smooth(0.3, 0.75, spread)) +
-          (1 - bare) * 0.45 * Math.exp(-edge / 0.16));
+      groundAt(maps, u, v, ball, sharp);
+      const { fine, high, scar, melt } = ground;
       const toEarth = (nx * ex + ny * ey + nz * ez) / away;
-      const rise =
-        (0.05 * high +
-          0.06 * scar * ball.scars +
-          0.01 * fine +
-          0.02 * Math.min(0.3, edge) * (1 - ball.pale)) *
-        near;
-      const slope =
-        Number.isNaN(last) || Number.isNaN(above)
-          ? 0
-          : Math.max(-0.7, Math.min(0.9, 1.5 * ((rise - last) * -sx + (rise - above) * sy)));
+      const rise = riseOf(ball.scars, ball.pale, near);
+      const slope = slopeOf(rise, last, above, now.sun);
       last = rise;
       heights[x] = rise;
       const facing = nx * sx + ny * sy + nz * sz;
-      const day = clamp(facing * 1.6 + 0.02) ** 0.8 * (1 + slope);
+      const day = dayOn(facing, slope);
       // The Moon's old seas of lava stay darker than its hills.
       const sea = smooth(0.52, 0.42, high + 0.03 * fine);
-      const white = mix(
-        0.2 + 0.22 * high + 0.05 * fine,
-        1.05 - 0.45 * sea + 0.1 * fine + 0.1 * scar,
-        ball.pale,
-      );
+      const white = mix(rockOf(), 1.05 - 0.45 * sea + 0.1 * fine + 0.1 * scar, ball.pale);
       const low = Math.max(0, toEarth) * ball.ember;
       const tone = ball.lump
         ? 0.2 * melt + 1.1 * ball.ember * Math.max(0, toEarth + 0.3 * (high - 0.5)) ** 1.5

@@ -2,13 +2,14 @@ import { pixelArt } from "@matter/ui";
 import { type Moment, SHOWN } from "./moonbirth-story.ts";
 import { keep, type Steps } from "./steps.ts";
 
-/** Places of a map a side. A map is a whole globe unfolded as an octahedron, which has no
- * poles to pinch and is read without a sine; a place more on every side holds its neighbours
- * over the fold. */
+/** Places of a map a side, and what places on every map are told in. A map is a whole globe
+ * unfolded as an octahedron, which has no poles to pinch and is read without a sine; a place more
+ * on every side holds its neighbours over the fold. */
 const SIDE = 896;
-export const WIDE = SIDE + 2;
-/** Rows of a map made at a step. */
-const ROWS = 2;
+/** The same on a small stage, whose pixels are as far apart on the globe as two of those. */
+const SMALL_SIDE = SIDE / 2;
+/** Places of a map made at a step. */
+const PLACES = 1800;
 
 const TABLE = (() => {
   const next = pixelArt.seeded(0x3007);
@@ -62,9 +63,9 @@ function rough(x: number, y: number, z: number, octaves: number, less = 0.5): nu
 }
 
 /** The direction a place of the map looks in. */
-function facing(column: number, row: number, to: Float64Array) {
-  let x = ((column - 0.5) / SIDE) * 2 - 1;
-  let y = ((row - 0.5) / SIDE) * 2 - 1;
+function facing(side: number, column: number, row: number, to: Float64Array) {
+  let x = ((column - 0.5) / side) * 2 - 1;
+  let y = ((row - 0.5) / side) * 2 - 1;
   // Past an edge the map goes on from the same edge, the other way round.
   if (Math.abs(x) > 1) {
     x = Math.sign(x) * (2 - Math.abs(x));
@@ -89,12 +90,17 @@ function facing(column: number, row: number, to: Float64Array) {
 type Map = Uint8Array;
 const byte = (value: number) => Math.max(0, Math.min(255, value * 255));
 
+interface Plates {
+  crack: Map;
+  own: Map;
+}
 /** Plates of every size over a globe: how far each place is from the nearest crack, and a
  * number of its plate's own. Seeds carry weights, so big plates push small ones aside, and
  * they come in flocks: a sheet that broke lies in many pieces beside one that didn't. */
-function* plates(count: number, seed: number, reach: number): Steps<{ crack: Map; own: Map }> {
-  const crack = new Uint8Array(WIDE * WIDE);
-  const own = new Uint8Array(WIDE * WIDE);
+function* plates(side: number, count: number, seed: number, reach: number): Steps<Plates> {
+  const wide = side + 2;
+  const crack = new Uint8Array(wide * wide);
+  const own = new Uint8Array(wide * wide);
   const next = pixelArt.seeded(seed);
   // Where each plate's seed is, how hard it pushes, and its number.
   const seeds = new Float64Array(count * 5);
@@ -129,10 +135,10 @@ function* plates(count: number, seed: number, reach: number): Steps<{ crack: Map
   const bend = 0.36 * reach;
   const teeth = 0.09 * reach;
   const to = new Float64Array(3);
-  for (let row = 0; row < WIDE; row++) {
-    if (row % ROWS === 0) yield;
-    for (let column = 0; column < WIDE; column++) {
-      facing(column, row, to);
+  for (let row = 0; row < wide; row++) {
+    if (row % Math.round(PLACES / wide) === 0) yield;
+    for (let column = 0; column < wide; column++) {
+      facing(side, column, row, to);
       const p = (to[0] as number) * f;
       const q = (to[1] as number) * f;
       const r = (to[2] as number) * f;
@@ -158,7 +164,7 @@ function* plates(count: number, seed: number, reach: number): Steps<{ crack: Map
           which = s;
         } else if (far < second) second = far;
       }
-      const at = row * WIDE + column;
+      const at = row * wide + column;
       crack[at] = byte((second - first) / (1.1 * reach));
       own[at] = byte(seeds[which + 4] as number);
     }
@@ -167,36 +173,33 @@ function* plates(count: number, seed: number, reach: number): Steps<{ crack: Map
 }
 
 /** A map of one value a place. */
-function* chart(value: (x: number, y: number, z: number) => number): Steps<Map> {
-  const map = new Uint8Array(WIDE * WIDE);
+function* chart(side: number, value: (x: number, y: number, z: number) => number): Steps<Map> {
+  const wide = side + 2;
+  const map = new Uint8Array(wide * wide);
   const to = new Float64Array(3);
-  for (let row = 0; row < WIDE; row++) {
-    if (row % ROWS === 0) yield;
-    for (let column = 0; column < WIDE; column++) {
-      facing(column, row, to);
-      map[row * WIDE + column] = byte(value(to[0] as number, to[1] as number, to[2] as number));
+  for (let row = 0; row < wide; row++) {
+    if (row % Math.round(PLACES / wide) === 0) yield;
+    for (let column = 0; column < wide; column++) {
+      facing(side, column, row, to);
+      map[row * wide + column] = byte(value(to[0] as number, to[1] as number, to[2] as number));
     }
   }
   return map;
 }
 
-export const plateMap = keep(() => plates(620, 0x51ab, 0.21));
-export const chipMap = keep(() => plates(5200, 0x77e1, 0.078));
-
 /** Heights: broad swells, with old ranges and scars along some of them. */
-export const landMap = keep(() =>
-  chart((x, y, z) => {
+const lands = (side: number) =>
+  chart(side, (x, y, z) => {
     const bent = 0.5 * rough(x * 2 + 5, y * 2, z * 2, 3);
     const swell = rough(x * 1.5 + bent, y * 1.5 - bent, z * 1.5 + 3, 6, 0.55);
     const ridge = 1 - Math.abs(2 * rough(x * 4 + 20, y * 4 + bent, z * 4, 4) - 1);
     return 0.5 + 1.5 * (swell - 0.5) + 0.22 * (ridge - 0.72) * ridge;
-  }),
-);
+  });
 
 /** Clouds: a field that carries itself along, so that it curls where winds meet, drawn out
  * from east to west. */
-export const cloudMap = keep(() =>
-  chart((x, y, z) => {
+const cloudy = (side: number) =>
+  chart(side, (x, y, z) => {
     // Carried twice over, first by the great winds and then by the small.
     const [p, q] = [rough(x * 1.4, y * 1.4, z * 2 + 40, 3), rough(x * 1.4 + 17, y * 1.4, z * 2, 3)];
     const [a, b, c] = [x + 0.75 * (p - 0.5), y + 0.75 * (q - 0.5), z + 0.42 * (p - q)];
@@ -206,26 +209,26 @@ export const cloudMap = keep(() =>
     // Heaped tops: round above, sharp between.
     const heaps = 1 - Math.abs(2 * rough(d * 17, e * 17, f * 22, 4, 0.6) - 1);
     return 0.5 + 1.9 * (wide - 0.5) + 0.42 * (heaps - 0.72);
-  }),
-);
+  });
 
 /** The winds of a world that turns in five hours: bands, torn and curled where they rub. */
-export const bandMap = keep(() =>
-  chart((x, y, z) => {
+const banded = (side: number) =>
+  chart(side, (x, y, z) => {
     const stir = rough(x * 2.2 + 3, y * 2.2, z * 4, 4, 0.55) - 0.5;
     const curl = rough(x * 4 + 5 * stir, y * 4 - 5 * stir, z * 11 + 3 * stir, 5, 0.6) - 0.5;
     const height = z + 0.34 * stir + 0.1 * curl;
     const belts =
       0.44 + 0.2 * Math.sin(height * 15 + 1.3) + 0.15 * Math.sin(height * 37 + 9 * stir);
     return belts + 1.35 * curl + 0.6 * stir;
-  }),
-);
+  });
 
 /** Craters of every size, old ones under young: floors low, rims high, half where nothing fell. */
-export const craterMap = keep(function* () {
-  const map = new Uint8Array(WIDE * WIDE).fill(128);
+function* cratered(side: number): Steps<Map> {
+  const all = side + 2;
+  const share = side / SIDE;
+  const map = new Uint8Array(all * all).fill(128);
   const next = pixelArt.seeded(0xc4a7);
-  const step = 2.2 / SIDE;
+  const step = 2.2 / side;
   for (let n = 0; n < 1500; n++) {
     if (n % 20 === 0) yield;
     const z = next() * 2 - 1;
@@ -245,7 +248,8 @@ export const craterMap = keep(function* () {
         const far = Math.hypot(a, b) / wide;
         if (far > 1.7) continue;
         unfold(x + a * ux + b * vx, y + a * uy + b * vy, z + b * vz);
-        const at = (spot.v | 0) * WIDE + (spot.u | 0);
+        const [u, v] = [(spot.u - 0.5) * share + 0.5, (spot.v - 0.5) * share + 0.5];
+        const at = (v | 0) * all + (u | 0);
         const bowl = far < 1 ? -0.42 + 0.72 * far ** 4 : 0.3 * ((1.7 - far) / 0.7) ** 2;
         const old = ((map[at] as number) - 128) / 255;
         const kept = far < 1 ? 0.3 : 1 - 0.5 * ((1.7 - far) / 0.7);
@@ -253,20 +257,58 @@ export const craterMap = keep(function* () {
       }
   }
   return map;
-});
-
-/** Makes the maps a moment needs, or all of them. */
-export function* mapsInSteps(now?: Moment): Steps<void> {
-  const wants = (shown: (now: Moment) => boolean) => !now || shown(now);
-  if (wants(SHOWN.crust) || wants(SHOWN.worlds)) {
-    yield* plateMap.steps();
-    yield* chipMap.steps();
-    yield* landMap.steps();
-  }
-  if (wants(({ steam }) => steam > 0)) yield* cloudMap.steps();
-  if (wants(({ vapour }) => vapour > 0)) yield* bandMap.steps();
-  if (wants(SHOWN.worlds)) yield* craterMap.steps();
 }
+
+/** The maps as a stage needs them. Each is made once, when first asked for. */
+function createMaps(side: number) {
+  const wide = side + 2;
+  const share = side / SIDE;
+  const shift = 0.5 - 0.5 * share;
+  const plate = keep(() => plates(side, 620, 0x51ab, 0.21));
+  const chip = keep(() => plates(side, 5200, 0x77e1, 0.078));
+  const land = keep(() => lands(side));
+  const cloud = keep(() => cloudy(side));
+  const band = keep(() => banded(side));
+  const crater = keep(() => cratered(side));
+  return {
+    plate,
+    chip,
+    land,
+    cloud,
+    band,
+    crater,
+    /** Makes those a moment needs, or all of them. */
+    *steps(now?: Moment): Steps<void> {
+      const wants = (shown: (now: Moment) => boolean) => !now || shown(now);
+      if (wants(SHOWN.crust) || wants(SHOWN.worlds)) {
+        yield* plate.steps();
+        yield* chip.steps();
+        yield* land.steps();
+      }
+      if (wants(({ steam }) => steam > 0)) yield* cloud.steps();
+      if (wants(({ vapour }) => vapour > 0) || wants(SHOWN.blow)) yield* band.steps();
+      if (wants(SHOWN.worlds) || wants(SHOWN.blow)) yield* crater.steps();
+    },
+    /** Where in a map a place lies, after `unfold`. */
+    at: (u: number, v: number) => ((v * share + shift) | 0) * wide + ((u * share + shift) | 0),
+    /** Reads a map between its places, 0 to 1. */
+    read(map: Uint8Array, u: number, v: number): number {
+      const x = u * share + shift;
+      const y = v * share + shift;
+      const i = x | 0;
+      const j = y | 0;
+      const a = x - i;
+      const b = y - j;
+      const at = j * wide + i;
+      const top = (map[at] as number) * (1 - a) + (map[at + 1] as number) * a;
+      const low = (map[at + wide] as number) * (1 - a) + (map[at + wide + 1] as number) * a;
+      return (top + (low - top) * b) / 255;
+    },
+  };
+}
+export type Maps = ReturnType<typeof createMaps>;
+const [large, few] = [createMaps(SIDE), createMaps(SMALL_SIDE)];
+export const mapsFor = (small: boolean): Maps => (small ? few : large);
 
 /** Fine grain that repeats, read far finer than any map. */
 export const GRAIN = 256;
@@ -325,15 +367,4 @@ export function unfold(x: number, y: number, z: number) {
   }
   spot.u = (a + 1) * HALF + 0.5;
   spot.v = (b + 1) * HALF + 0.5;
-}
-/** Reads a map between its places, 0 to 1. */
-export function read(map: Uint8Array, u: number, v: number): number {
-  const i = u | 0;
-  const j = v | 0;
-  const a = u - i;
-  const b = v - j;
-  const at = j * WIDE + i;
-  const top = (map[at] as number) * (1 - a) + (map[at + 1] as number) * a;
-  const low = (map[at + WIDE] as number) * (1 - a) + (map[at + WIDE + 1] as number) * a;
-  return (top + (low - top) * b) / 255;
 }

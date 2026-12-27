@@ -70,10 +70,12 @@ export function viewOf(width: number, height: number, small: boolean, moment: Mo
     a * right0[1] + b * up0[1],
     a * right0[2] + b * up0[2],
   ];
-  const span = small ? width * 1.28 : Math.min(height, width * 0.8);
+  // On a tall stage it steps back too, or what comes would be past the edge until it strikes.
+  const back = small ? smooth(6.4, 8.2, hour) * smooth(10.3, 9.3, hour) : 0;
+  const span = small ? width * 1.28 * (1 - 0.2 * back) : Math.min(height, width * 0.8);
   const lens = size * span * Math.sqrt(far * far - 1);
   const [x, y] = [
-    (across - 0.5) * width,
+    (across - 0.11 * back - 0.5) * width,
     (0.5 - (small ? 0.5 + (down - 0.5) * 0.8 : down)) * height,
   ];
   return {

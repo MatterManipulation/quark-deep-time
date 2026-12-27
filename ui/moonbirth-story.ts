@@ -28,6 +28,45 @@ function over(...keys: readonly (readonly [hour: number, value: number])[]) {
 }
 type Vector2 = readonly [number, number];
 
+/** What the clock says, and which hour of the story is told then. All else here is in the story's
+ * hours, in which the worlds meet at 9.05 and it ends as it began at 24. The clock has them meet at
+ * five in the afternoon: the sea and the young Moon have the morning, the other world's coming the
+ * afternoon, fire and the ring the evening, and the Moon has gathered by midnight. */
+const TOLD: readonly Vector2[] = [
+  [0, 15.4],
+  [1, 16.3],
+  [2.5, 17.5],
+  [4, 18.35],
+  [6, 19.15],
+  [8, 19.9],
+  [9, 20.4],
+  [10, 21],
+  [11, 21.8],
+  [12, 22.9],
+  [13.25, 24],
+  [14, 28.2],
+  [15, 30.7],
+  [16, 32.15],
+  [17, 33.05],
+  [18, 33.95],
+  [19, 34.8],
+  [20, 35.7],
+  [21, 36.6],
+  [22, 37.6],
+  [23, 38.6],
+];
+/** The same with the hours beside it, for it goes on over midnight. */
+const TELLS = over(
+  ...[-1, 0, 1].flatMap((day) =>
+    TOLD.map(([at, told]) => [at + day * 24, told + day * 24] as const),
+  ),
+);
+/** The story's hour, from 0 to 24, at an hour of the clock from 0 to 24. */
+export const storyAt = (clock: number) => TELLS(clock) % 24;
+/** The Earth turns by the clock, however fast the story goes; and so do its winds, so many hours
+ * behind it, that cloud lies over the side that is struck. */
+export const BEHIND = 7.95;
+
 const RADIANS = Math.PI / 180;
 
 /** Where the eye is: the Earth's radius as a share of the stage's height, where its middle
@@ -128,6 +167,9 @@ const PHASE = over(
 );
 const SIDE = over([0, 52], [6, 38], [9, 60], [12, 64], [15, 30], [18, 40], [21, 42], [24, 52]);
 
+/** From when the other world begins to turn from a ball into the run's bodies, when it has, and when
+ * it touches the Earth. */
+export const [STRUCK, MADE, TOUCH] = [8.7, 8.9, 9.05];
 /** What time the run of the impact is at, in units of 806 seconds from the touch. */
 export const CLASH = over(
   [8.2, -2.7],
@@ -193,7 +235,7 @@ export const SPIRAL = {
  * goes; how much of the Moon has gathered, how hot it is, how much of its skin is open and how
  * pale it has turned. */
 export const MOON = {
-  coming: over([0, 0.012], [2, 0.03], [4, 0.062], [6, 0.115], [7.5, 0.18], [8.6, 0.24]),
+  coming: over([0, 0.012], [2, 0.03], [4, 0.062], [6, 0.115], [7.5, 0.165], [8.6, 0.2]),
   leaving: over([16, 0.16], [18, 0.135], [20, 0.1], [22, 0.066], [23, 0.042], [24, 0.012]),
   grown: over([12.5, 0], [13.4, 0.3], [14.4, 0.66], [15.4, 1]),
   heat: over([12, 0.86], [14, 0.8], [15.5, 0.72], [17, 0.6], [19, 0.5]),
@@ -205,7 +247,8 @@ export const MOON = {
  * glow, how hot the vapour round it, how much rock cloud and how much of the clouds of steam
  * cover it, how much of its sea has fallen, how blue that is, and how green its shallows. */
 const MOLTEN = over(
-  [0, 0.11],
+  [0, 0.06],
+  [1.5, 0.11],
   [4, 0.09],
   [7, 0.07],
   [9, 0.1],
@@ -219,10 +262,11 @@ const MOLTEN = over(
   [18.4, 0.03],
   [19, 0],
   [23, 0],
-  [24, 0.11],
+  [24, 0.06],
 );
 const HEAT = over(
-  [0, 0.74],
+  [0, 0.7],
+  [1.5, 0.74],
   [4, 0.7],
   [8, 0.66],
   [10.4, 0.86],
@@ -232,18 +276,19 @@ const HEAT = over(
   [17, 0.74],
   [18.5, 0.6],
   [22.5, 0.6],
-  [24, 0.74],
+  [24, 0.7],
 );
 const CRACKS = over(
-  [0, 1],
+  [0, 0.65],
+  [1.5, 1],
   [8, 0.9],
   [10, 1],
   [17, 1],
   [18.2, 0.6],
   [19.2, 0.12],
   [20, 0],
-  [23, 0],
-  [24, 1],
+  [23.1, 0],
+  [24, 0.65],
 );
 const VAPOUR = over(
   [0, 0],
@@ -257,9 +302,10 @@ const VAPOUR = over(
   [24, 0],
 );
 /** How far the melt lights the clouds over it, which is seen by night. */
-const LANTERN = over([0, 1], [3.5, 0.9], [6.5, 0], [22.6, 0], [24, 1]);
+const LANTERN = over([0, 0.75], [1.5, 1], [3.5, 0.9], [6.5, 0], [23.1, 0], [24, 0.75]);
 const STEAM = over(
-  [0, 0.5],
+  [0, 0.8],
+  [2, 0.56],
   [6, 0.46],
   [8.6, 0.4],
   [10, 0],
@@ -269,12 +315,13 @@ const STEAM = over(
   [18.4, 0.86],
   [19.3, 0.58],
   [20.5, 0.46],
-  [22, 0.42],
-  [24, 0.5],
+  [22.3, 0.42],
+  [23.4, 0.72],
+  [24, 0.8],
 );
-const SEA = over([0, 0], [17.7, 0], [18.7, 0.55], [19.6, 1], [23.5, 1], [24, 0]);
-const BLUE = over([0, 0], [18.6, 0], [20.6, 1], [23, 1], [24, 0]);
-const GREEN = over([0, 0], [21.2, 0], [22.4, 1], [23.4, 1], [24, 0]);
+const SEA = over([0, 0], [17.7, 0], [18.7, 0.55], [19.6, 1], [23, 1], [23.7, 0], [24, 0]);
+const BLUE = over([0, 0], [18.6, 0], [20.6, 1], [22.6, 1], [23.6, 0], [24, 0]);
+const GREEN = over([0, 0], [21.2, 0], [22.4, 1], [22.9, 1], [24, 0]);
 
 export interface Moment {
   hour: number;
@@ -328,11 +375,11 @@ export const SHOWN = {
   /** The Earth's own ground, under any vapour. */
   crust: ({ vapour }: Moment) => vapour < 0.93,
   /** The blow, from when the other world stops being a ball until the Earth is one again. */
-  blow: ({ hour }: Moment) => hour > 8.7 && hour < 11.12,
+  blow: ({ hour }: Moment) => hour >= STRUCK && hour < 11.12,
   /** Grains on orbits of their own. */
   ring: ({ hour }: Moment) => hour > 10.3 && hour < 17.5,
   /** The glow between them. */
   sheet: ({ hour }: Moment) => hour > 10.3 && hour < 17.5,
   /** Other worlds, and the Moon. */
-  worlds: ({ hour }: Moment) => hour < 8.95 || hour > 12.5,
+  worlds: ({ hour }: Moment) => hour < TOUCH || hour > 12.5,
 };

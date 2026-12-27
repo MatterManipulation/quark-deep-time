@@ -1,19 +1,6 @@
 import { shapeToward } from "./moonbirth-impact.ts";
 import { type Inks, TONES } from "./moonbirth-inks.ts";
-import {
-  bandMap,
-  between,
-  chipMap,
-  cloudMap,
-  grained,
-  landMap,
-  noise3,
-  plateMap,
-  read,
-  spot,
-  unfold,
-  WIDE,
-} from "./moonbirth-maps.ts";
+import { between, grained, type Maps, noise3, spot, unfold } from "./moonbirth-maps.ts";
 import type { Lamp } from "./moonbirth-melt.ts";
 import { type Marks, stirring } from "./moonbirth-stir.ts";
 import { type Moment, SHOWN } from "./moonbirth-story.ts";
@@ -48,7 +35,8 @@ const LOOKS = 22;
 const MEETS = 0.004;
 
 /** Paints the Earth, a row at a time, into light, and how far off it is into `deep`. */
-export function createEarth(inks: Inks, width: number) {
+export function createEarth(inks: Inks, maps: Maps, width: number) {
+  const { read } = maps;
   const { lights, heat } = inks;
   const { sun, dusk, rock: stone, sea: water, shoal, air, moss } = lights;
   const ember = heat.subarray(
@@ -99,11 +87,11 @@ export function createEarth(inks: Inks, width: number) {
       const shore = 0.24 + 0.54 * seas;
       const tears = struck ? 0 : smooth(0.96, 0.75, vapour);
       const melts = struck ? 0 : smooth(0.3, 0.6, now.molten);
-      const plates = SHOWN.crust(now) ? plateMap.get() : undefined;
-      const chips = SHOWN.crust(now) ? chipMap.get() : undefined;
-      const lands = SHOWN.crust(now) ? landMap.get() : undefined;
-      const bands = vapour > 0 || struck ? bandMap.get() : undefined;
-      const clouds = steam > 0 ? cloudMap.get() : undefined;
+      const plates = SHOWN.crust(now) ? maps.plate.get() : undefined;
+      const chips = SHOWN.crust(now) ? maps.chip.get() : undefined;
+      const lands = SHOWN.crust(now) ? maps.land.get() : undefined;
+      const bands = vapour > 0 || struck ? maps.band.get() : undefined;
+      const clouds = steam > 0 ? maps.cloud.get() : undefined;
       const airy = (1 - vapour) * (0.25 + 0.85 * Math.max(blue, steam));
       const hazy = (1 - vapour) * (0.35 + 0.65 * Math.max(blue, steam));
       const thins = 0.0065 + 0.02 * vapour + 0.005 * steam;
@@ -255,7 +243,7 @@ export function createEarth(inks: Inks, width: number) {
           const land = read(lands, u, v);
           raised = land;
           const chip = read(chips.crack, u, v);
-          const place = ((v + 0.5) | 0) * WIDE + ((u + 0.5) | 0);
+          const place = maps.at(u + 0.5, v + 0.5);
           const flake = (chips.own[place] as number) / 255;
           const near = Math.min(read(plates.crack, u, v) * 1.6, 0.16 + chip * 0.75);
           let molten = now.molten;

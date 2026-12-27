@@ -1,5 +1,5 @@
 import { pixelArt } from "@matter/ui";
-import { createImpact, LAST } from "./moonbirth-impact.ts";
+import { createImpact, impact, LAST } from "./moonbirth-impact.ts";
 import { type Inks, TONES } from "./moonbirth-inks.ts";
 import { between, GRAIN, grain, grained } from "./moonbirth-maps.ts";
 import { CLUMPS, clumpsAt, type Placed } from "./moonbirth-moons.ts";
@@ -71,11 +71,12 @@ const phase = (all: Float32Array, o: number, round: number) => {
 
 /** Every grain's orbit, from where each body is at the end of the run and how fast it goes. */
 const grains = keep(function* (): Steps<{ all: Float32Array; owes: Float32Array; way: number }> {
-  const impact = createImpact();
+  yield* impact.steps();
+  const run = createImpact();
   yield;
-  const before = Float32Array.from(impact.bodies(LOOSE - BEFORE).places);
+  const before = Float32Array.from(run.bodies(LOOSE - BEFORE).places);
   yield;
-  const { count, places } = impact.bodies(LOOSE);
+  const { count, places } = run.bodies(LOOSE);
   const orbits: number[] = [];
   let way = 0;
   for (let n = 0; n < count; n++) {

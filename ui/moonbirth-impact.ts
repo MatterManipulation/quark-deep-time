@@ -101,30 +101,33 @@ export const impact = keep(function* () {
   const glows = new Float32Array(count * glow.patterns);
   const body = new Float32Array(count * 3);
   const beside = new Uint16Array(rows * BESIDE);
+  const fars = new Float64Array(BESIDE);
   const next = pixelArt.seeded(0x7e1a);
   for (let r = 0; r < rows; r++) {
-    if (r % 40 === 0) yield;
-    const near: { n: number; far: number }[] = [];
+    if (r % 10 === 0) yield;
+    // Those that lay nearest it, the nearest first.
+    const near = beside.subarray(r * BESIDE, r * BESIDE + BESIDE);
+    fars.fill(Number.POSITIVE_INFINITY);
+    const [x, y, z] = [from[r * 3], from[r * 3 + 1], from[r * 3 + 2]] as [number, number, number];
     const [lo, hi] = r < THEIAS ? [0, THEIAS] : [THEIAS, rows];
     for (let n = lo; n < hi; n++) {
-      if (n === r) continue;
-      let far = 0;
-      for (let w = 0; w < 3; w++)
-        far += ((from[n * 3 + w] as number) - (from[r * 3 + w] as number)) ** 2;
-      if (near.length < BESIDE || far < (near[BESIDE - 1] as { far: number }).far) {
-        near.push({ n, far });
-        near.sort((a, b) => a.far - b.far);
-        near.length = Math.min(BESIDE, near.length);
+      const dx = (from[n * 3] as number) - x;
+      const dy = (from[n * 3 + 1] as number) - y;
+      const dz = (from[n * 3 + 2] as number) - z;
+      const far = dx * dx + dy * dy + dz * dz;
+      if (far >= (fars[BESIDE - 1] as number) || n === r) continue;
+      let k = BESIDE - 1;
+      for (; k > 0 && (fars[k - 1] as number) > far; k--) {
+        fars[k] = fars[k - 1] as number;
+        near[k] = near[k - 1] as number;
       }
+      fars[k] = far;
+      near[k] = n;
     }
-    beside.set(
-      near.map(({ n }) => n),
-      r * BESIDE,
-    );
     for (let k = 0; k <= BETWEEN; k++) {
       const to = r + k * rows;
-      const one = (near[Math.floor(next() * NEAREST)] as { n: number }).n;
-      const two = (near[Math.floor(next() * NEAREST)] as { n: number }).n;
+      const one = near[Math.floor(next() * NEAREST)] as number;
+      const two = near[Math.floor(next() * NEAREST)] as number;
       let [a, b] = [k ? next() : 0, k ? next() : 0];
       if (a + b > 1) [a, b] = [1 - a, 1 - b];
       const blend = (all: Float32Array, wide: number, w: number) =>
