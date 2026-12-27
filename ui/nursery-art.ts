@@ -1,6 +1,18 @@
 import type { ThemePalette } from "@matter/sdk/window";
 import { pixelArt } from "@matter/ui";
 import { makeForm } from "./nursery-form.ts";
+import {
+  breathing,
+  flareAt,
+  flaring,
+  type Glimmer,
+  glint,
+  makeCurrents,
+  makeMotes,
+  moteAt,
+  paced,
+  swell,
+} from "./nursery-glimmer.ts";
 import { makeLife, type Young } from "./nursery-life.ts";
 import {
   type Beam,
@@ -15,13 +27,17 @@ import { quietLight } from "./quiet.ts";
 import type { Scene } from "./SceneStage.tsx";
 import { noise, smooth } from "./scene-noise.ts";
 
-const { mix, pack, rgb, seeded, threshold } = pixelArt;
+const { mix, pack, rgb, seeded, threshold, tinter } = pixelArt;
 const lerp = (from: number, to: number, by: number) => from + (to - from) * by;
-const TURN = Math.PI * 2;
 
 /** The picture is painted anew a scattered pixel in this many at a time, a paint every other
- * tick, so light and gas change without anything being seen to. */
-const CELLS = 64;
+ * tick, so the hour's light changes without anything being seen to. */
+const CELLS = 256;
+/** A scattered pixel in this many at a time takes its light anew where it stirs with a star
+ * or streams off dust, and one in three of those elsewhere, where the gas only flows. */
+const STIRS = 4;
+/** Where in each row those begin, so that they stand in no lines. */
+const SHIFTS = [0, 2, 1, 3] as const;
 /** How finely light is cut. */
 const LEVELS = 20;
 /** The most light the gas gives; only the stars themselves give more. */
@@ -35,8 +51,16 @@ const LEAVING = 0.8;
 /** The hours before its birth when a star begins to warm the dust, and when its light
  * begins to be worked out. */
 const [WARMS, AHEAD] = [0.4, 0.7];
-/** How often a flare's light goes out through the cloud, in ticks: every 25 minutes. */
-const ECHO = 8 * 60 * 25;
+/** How far the light of the gas swings as it flows, and that of what boils off the dust. */
+const [FLOWING, BOILING] = [0.19, 0.32];
+/** How far light swings round a great star and round a small one as it breathes, and how many
+ * times that a flare adds. */
+const [GREAT, SMALL, FLARING] = [0.16, 0.3, 3];
+
+interface Shining extends Young {
+  /** How much of its light has reached the gas. */
+  reached: number;
+}
 
 /** A nebula where a star is born every hour, and lights a little more of it. */
 export function createStarNursery(
@@ -49,7 +73,7 @@ export function createStarNursery(
   const dark = palette.mode === "dark";
   const count = width * height;
   const form = makeForm(width, height);
-  const { heart, unit, dust, far, near, stars } = form;
+  const { unit, dust, far, near, stars } = form;
   const starlight = makeStarlight(form, width, height);
 
   // ---- The colours of the light, by what it wakes.
@@ -138,29 +162,35 @@ export function createStarNursery(
     clear[i] = through * Math.exp(-(near.body[i] as number) * DEEP - (far.body[i] as number));
   }
 
-  /** The older stars, far behind it all: how bright, which hue, and their own slow beat. */
-  const old = new Map<number, { bright: number; color: Color; beat: number }>();
+  /** The older stars, far behind it all: how bright, and which hue. */
+  const old = new Map<number, { bright: number; color: Color }>();
+  const glimmers: Glimmer[] = [];
   {
     const next = seeded(0x57a2);
     const hues = [light(mix(pale, cyan, 0.5)), light(pale), light(mix(pale, yellow, 0.4))];
     for (let n = 0; n < 2600 * (count / 207360); n++) {
-      const [x, y, size, hue, beat] = [next() * width, next() * height, next(), next(), next()];
+      const [x, y, size, hue, own] = [next() * width, next() * height, next(), next(), next()];
       const i = Math.floor(y) * width + Math.floor(x);
       // They bunch in loose knots, as stars do.
       const knot = smooth(0.4, 0.75, noise((x / unit) * 0.025, (y / unit) * 0.025, 256, 351));
       if (next() > 0.15 + 0.85 * knot) continue;
       const bright = (0.4 + 2 * size ** 6) * (clear[i] as number);
-      if (bright > 0.15)
-        old.set(i, { bright, color: hues[Math.floor(hue * 3)] as Color, beat: beat * TURN });
+      if (bright <= 0.15) continue;
+      const color = hues[Math.floor(hue * 3)] as Color;
+      old.set(i, { bright, color });
+      const most = Math.min(1, 0.45 + 0.6 * bright) * (0.4 + 0.6 * own);
+      const [r, g, b] = color;
+      const full = ink(2 * r, 2 * g, 2 * b, i);
+      glimmers.push({
+        ...{ x: Math.floor(x), y: Math.floor(y), most, from: Math.floor(hue * 1e6) & 4095 },
+        ...{ quick: 0.9 + 1.6 * own, slow: 5 + 9 * size },
+        color: [full & 255, (full >> 8) & 255, (full >> 16) & 255],
+      });
     }
   }
 
   // ---- The hour: which stars there are, and how far along each is.
 
-  interface Shining extends Young {
-    /** How much of its light has reached the gas. */
-    reached: number;
-  }
   let shining: Shining[] = [];
   const beams: (Beam | undefined)[] = [];
   let making: { k: number; work: Generator<void, Beam> } | undefined;
@@ -232,22 +262,44 @@ export function createStarNursery(
     });
   };
 
-  // ---- A pixel, at an hour and a moment.
+  // ---- A pixel at an hour.
 
-  /** Slow time, for what creeps: it goes round without a jump. */
-  let drift = 0;
-  /** Young stars flare now and then, and the light goes out through the cloud as a ring:
-   * how far it has got, in lengths of the plan. */
-  let echo = 0;
-  /** The light that falls on a row, and how strong it is by now. */
-  let lights: { beam: Beam; by: number }[] = [];
+  const { along, across, patch, stream } = makeCurrents(form, width, height);
+  /** Which star a pixel's light swells with, counted from 1, and by how much; and how many
+   * ticks a flare takes to get there. */
+  const whose = new Uint8Array(count);
+  const swing = new Uint8Array(count);
+  const late = new Uint8Array(count);
+  /** How much there is to see of what boils off the dust. */
+  const boils = Uint8Array.from({ length: count }, (_, i) => {
+    const seenOf = ({ shed }: (typeof dust)[number], s: number) =>
+      (shed[i] as number) * ((seen[s] as Float32Array)[i] as number);
+    return Math.min(255, 255 * Math.max(0, ...dust.map(seenOf)));
+  });
+  /** The light that falls on a row, how strong it is by now, and whose it is. */
+  let lights: { beam: Beam; by: number; star?: Shining }[] = [];
   const lookAlong = (y: number) => {
     lights = [{ beam: cradle, by: 1 / UNIT }];
-    for (const { k, reached } of shining) {
-      const beam = beams[k];
+    for (const star of shining) {
+      const beam = beams[star.k];
       if (beam && y >= beam.top && y < beam.top + beam.height)
-        lights.push({ beam, by: reached / UNIT });
+        lights.push({ beam, by: star.reached / UNIT, star });
     }
+  };
+  /** Notes what a pixel stirs with: the star that lights it most, and how much of its light is
+   * that star's. */
+  const stirs = (i: number, x: number, y: number, star: Shining | undefined, share: number) => {
+    whose[i] = 0;
+    if (!star) return;
+    const gone = Math.sqrt((x - star.x) ** 2 + (y - star.y) ** 2) / unit;
+    const reach =
+      star.kind === "great" ? 130 : star.kind === "disc" ? 36 + 5 * star.size : 50 * star.size;
+    const near = smooth(reach, reach * 0.1, gone);
+    const much = 255 * smooth(0.4, 0.9, share) * near;
+    if (much < 12) return;
+    whose[i] = star.k + 1;
+    swing[i] = much;
+    late[i] = Math.min(255, gone * 0.7 + (patch[i] as number) * 0.15);
   };
   const shade = (i: number) => {
     const x = i % width;
@@ -255,32 +307,29 @@ export function createStarNursery(
     // Where two lights meet the stronger gives the hue, since teal and peach in equal
     // parts make mud.
     let [r, g, b, strength] = [0, 0, 0, 0];
-    const add = ({ left, top, width: wide, height: high, got }: Beam, by: number) => {
-      const px = x - left;
-      const py = y - top;
-      if (px < 0 || py < 0 || px >= wide || py >= high) return;
-      const n = (py * wide + px) * 3;
-      const red = got[n] as number;
-      const green = got[n + 1] as number;
-      const blue = got[n + 2] as number;
+    let most = 0;
+    let first: Shining | undefined;
+    for (const { beam, by, star } of lights) {
+      const px = x - beam.left;
+      const py = y - beam.top;
+      if (px < 0 || py < 0 || px >= beam.width || py >= beam.height) continue;
+      const n = (py * beam.width + px) * 3;
+      const red = beam.got[n] as number;
+      const green = beam.got[n + 1] as number;
+      const blue = beam.got[n + 2] as number;
       const own = Math.max(red, green, blue) * by;
       strength += own;
       r += red * by * own;
       g += green * by * own;
       b += blue * by * own;
-    };
-    for (const { beam, by } of lights) add(beam, by);
-    const away = Math.sqrt((x - heart.x) ** 2 + (y - heart.y) ** 2) / unit;
-    const ring = 0.45 * Math.exp(-(((away - echo) / 24) ** 2)) * smooth(400, 120, echo);
-    // The open gas glows now more, now less, as slow waves of heat go through it.
-    const wave = noise((x / unit) * 0.014 + drift * 0.05, (y / unit) * 0.014, 256, 71) - 0.5;
-    const by =
-      ((1 + ring + wave * 0.6 * (seen[0]?.[i] as number)) * strength) / Math.max(r, g, b, 1e-9);
+      if (own > most) [most, first] = [own, star];
+    }
+    stirs(i, x, y, first, most / strength);
+    const by = strength / Math.max(r, g, b, 1e-9);
     [r, g, b] = [r * by, g * by, b * by];
     const star = old.get(i);
     if (star) {
-      const bright =
-        (star.bright * (0.85 + 0.15 * Math.sin((drift * TURN) / 8 + star.beat))) / EXPOSURE;
+      const bright = (star.bright * 0.85) / EXPOSURE;
       r += star.color[0] * bright;
       g += star.color[1] * bright;
       b += star.color[2] * bright;
@@ -293,6 +342,66 @@ export function createStarNursery(
   const data = new Uint8ClampedArray(count * 4);
   const shown = new Uint32Array(data.buffer);
   const base = new Uint32Array(count);
+  /** The same, with the gas's light where it has flowed to. */
+  const lit = new Uint32Array(count);
+  /** A pixel with so many times its light, which on paper is so much more ink. */
+  const [groundRed, groundGreen, groundBlue] = ground;
+  const gain = (color: number, by: number) => {
+    const r = groundRed + ((color & 255) - groundRed) * by;
+    const g = groundGreen + (((color >> 8) & 255) - groundGreen) * by;
+    const b = groundBlue + (((color >> 16) & 255) - groundBlue) * by;
+    return (
+      ((255 << 24) |
+        (Math.max(0, Math.min(b, 255)) << 16) |
+        (Math.max(0, Math.min(g, 255)) << 8) |
+        Math.max(0, Math.min(r, 255))) >>>
+      0
+    );
+  };
+  /** How far each pixel's light swings as the gas flows; that on dust hardly does. */
+  const flowing = Float32Array.from(open, (past) => 0.5 * FLOWING * (0.2 + 0.8 * past));
+  const clocks = new Int32Array(256);
+  const swings = new Float32Array(256);
+  const flares = new Int32Array(256);
+  /** Which stars there are to stir with at a moment, and where each is in its swell. */
+  const wind = (tick: number) => {
+    const born = shining.filter(({ lit }) => lit > 0.5).map(({ k }) => k);
+    const { which, since } = flaring(tick, born);
+    flares.fill(-1);
+    for (const { k, kind, lit } of shining) {
+      const great = kind === "great";
+      clocks[k + 1] = breathing(k, great, tick);
+      swings[k + 1] = ((great ? GREAT : SMALL) * lit) / 255;
+      if (k === which) flares[k + 1] = since;
+    }
+  };
+  /** Gives pixels their light as it is by now: all of them, or the next few. */
+  const stir = (tick: number, all: boolean) => {
+    const [on, over, off] = [paced(tick, 13), paced(-tick, 9), paced(tick, 3)];
+    const [step, lane, third] = all
+      ? [1, 0, 0]
+      : [STIRS, turn % STIRS, Math.floor(turn / STIRS) % 3];
+    for (let y = 0; y < height; y++) {
+      const shift = ((SHIFTS[y & 3] as number) + lane) % step;
+      const end = (y + 1) * width;
+      for (let i = y * width + shift, n = y; i < end; i += step, n++) {
+        const who = whose[i] as number;
+        const boil = boils[i] as number;
+        if (who === 0 && boil < 8 && !all && n % 3 !== third) continue;
+        const flows = swell((along[i] as number) + on) + swell((across[i] as number) + over);
+        let by = 1 + (flowing[i] as number) * flows;
+        if (boil) by += boil * (BOILING / 255) * swell((stream[i] as number) + off);
+        if (who) {
+          const flare = flares[who] as number;
+          const swells =
+            swell((patch[i] as number) + (clocks[who] as number)) +
+            (flare < 0 ? 0 : FLARING * flareAt(flare - (late[i] as number)));
+          by += (swing[i] as number) * (swings[who] as number) * swells;
+        }
+        lit[i] = gain(base[i] as number, by);
+      }
+    }
+  };
   const lay = (x: number, y: number, [r, g, b]: pixelArt.Rgb, share: number, sheet: number) => {
     const [px, py] = [Math.round(x), Math.round(y)];
     if (px < 0 || py < 0 || px >= width || py >= height) return;
@@ -315,10 +424,35 @@ export function createStarNursery(
     small ? Math.sqrt(calm) : 1,
     lay,
   );
+  const motes = makeMotes(form, seen, width, height);
+  const embers = [red, mix(red, yellow, 0.5), yellow, gold].map((color) =>
+    tinter(palette)(color, calm),
+  );
+  const glimmer = (tick: number) => {
+    for (const star of glimmers) {
+      const by = glint(star, tick);
+      if (by < 0.04) continue;
+      const { x, y, color } = star;
+      lay(x, y, color, by, 0);
+      if (by < 0.35) continue;
+      const cross = (by - 0.35) * 0.75;
+      lay(x - 1, y, color, cross, 0);
+      lay(x + 1, y, color, cross, 0);
+      lay(x, y - 1, color, cross, 0);
+      lay(x, y + 1, color, cross, 0);
+    }
+    motes.forEach((mote, n) => {
+      const at = moteAt(mote, n, tick, unit);
+      if (at)
+        lay(at.x, at.y, embers[Math.floor(mote.heat * 3.99)] as pixelArt.Rgb, at.share, mote.sheet);
+    });
+  };
 
   // ---- The scene.
 
   let hour = Number.NaN;
+  /** The hour the oldest pixels may still show, and the one the present round of them began. */
+  let [oldest, began] = [Number.NaN, Number.NaN];
   let minute = Number.NaN;
   let since = 0;
   let held = false;
@@ -328,8 +462,9 @@ export function createStarNursery(
     draw(now, still = false) {
       const told = hourAt(now);
       if (told !== minute) [minute, since] = [told, now];
-      const by = Math.abs(told - hour);
-      // Behind by more than a few minutes, as when the computer wakes, it catches up at once.
+      const by = Math.abs(told - oldest);
+      // Behind by more than a few minutes, as when the computer wakes or the hour is dragged
+      // along, it catches up at once.
       const whole = !(Math.min(by, 24 - by) < 0.1) || still !== held;
       held = still;
       if (!whole && !still && now % 2 !== 0) {
@@ -343,30 +478,37 @@ export function createStarNursery(
         hour = still ? told : told + Math.min(1, (now - since) / 480) / 60;
         setHour(hour);
       }
-      drift = ((tick % 1638400) / 1638400) * 256 * 80;
-      echo = ((tick % ECHO) / ECHO) * 1300 - 60;
+      wind(tick);
       if (whole) {
+        oldest = began = hour;
         lightAll(hour, still);
         for (let y = 0, i = 0; y < height; y++) {
           lookAlong(y);
           for (const end = i + width; i < end; i++) base[i] = shade(i);
         }
+        stir(tick, true);
       } else {
         // Scattered so that no two neighbours change together.
-        const cell = (turn++ * 37) % CELLS;
-        for (let y = cell >> 3; y < height; y += 8) {
+        const cell = (turn * 37) % CELLS;
+        if (cell === 0) [oldest, began] = [began, hour];
+        for (let y = cell >> 4; y < height; y += 16) {
           lookAlong(y);
-          for (let i = y * width + (cell & 7), end = (y + 1) * width; i < end; i += 8)
+          for (let i = y * width + (cell & 15), end = (y + 1) * width; i < end; i += 16)
             base[i] = shade(i);
         }
+        stir(tick, false);
+        turn++;
       }
-      shown.set(base);
+      shown.set(lit);
+      glimmer(tick);
       for (const star of shining) {
+        const flare = flareAt(flares[star.k + 1] as number);
         if (star.lit <= 0 || star.kind === "buried") continue;
-        if (star.kind === "great") life.shine(star, tick, 2.4 * Math.max(0.7, unit), 17 * unit);
+        if (star.kind === "great")
+          life.shine(star, tick, flare, 2.4 * Math.max(0.7, unit), 17 * unit);
         else if (star.kind === "clear")
-          life.shine(star, tick, 0.9 * star.size, 5 * star.size * unit);
-        else life.system(star, tick);
+          life.shine(star, tick, flare, 0.9 * star.size, 5 * star.size * unit);
+        else life.system(star, tick, flare);
       }
       return true;
     },

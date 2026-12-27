@@ -2,6 +2,7 @@
 import type { ThemePalette } from "@matter/sdk/window";
 import { pixelArt } from "@matter/ui";
 import type { Newborn } from "./nursery-form.ts";
+import { breathing, swell } from "./nursery-glimmer.ts";
 import { noise, smooth } from "./scene-noise.ts";
 
 const { hash, mix, rgb, tinter } = pixelArt;
@@ -34,8 +35,21 @@ const FAR = 5;
 /** A disc as it is at one age: what goes where, and how much of it. */
 interface Disc {
   at: number;
-  dots: readonly { x: number; y: number; color: pixelArt.Rgb; share: number }[];
+  dots: readonly Dot[];
 }
+interface Dot {
+  x: number;
+  y: number;
+  color: pixelArt.Rgb;
+  share: number;
+  /** Which ring of it this is in, from the star out, and how far round it, 0–1. */
+  ring: number;
+  round: number;
+}
+/** How many bright clumps a ring of a disc has at most, and how many seconds each ring takes
+ * to go round: the closer in, the faster. */
+const CLUMPS = 9;
+const RINGS = [48, 85, 150] as const;
 
 export function makeLife(
   palette: ThemePalette,
@@ -76,25 +90,23 @@ export function makeLife(
     for (const way of [-1, 1]) {
       // One runs on farther than the other, as the gas they plough through is uneven.
       const long = jet * size * smooth(-0.1, 1.6, age) * (way < 0 ? 1 : 0.6 + 0.3 * hash(k, 5));
-      for (let d = 2; d < long; d++) {
-        const f = d / long;
-        const knot = smooth(
-          0.35,
-          0.75,
-          noise(d * 0.16 - (tick % 163840) * 0.0125, way + 3 + k, 256, 83),
-        );
-        const sway = Math.sin(d * 0.07 + k) * f * 2;
-        const [cx, cy] = [x - uy * d * way + ux * sway, y + ux * d * way + uy * sway];
-        const wide = thick * (0.7 + 1.6 * f * knot);
-        for (let off = -Math.ceil(wide); off <= wide; off++) {
-          const beam =
-            share *
-            (1 - f) ** 0.7 *
-            (0.2 + 0.9 * knot) *
-            Math.max(0, 1 - Math.abs(off) / (wide + 0.7));
-          lay(cx + ux * off, cy + uy * off, heatAt(0.05 + f * 0.7), beam, sheet);
+      const side = thick * 2.3 + 3;
+      const [endX, endY] = [-uy * long * way, ux * long * way];
+      for (let py = Math.floor(Math.min(0, endY) - side); py <= Math.max(0, endY) + side; py++)
+        for (let px = Math.floor(Math.min(0, endX) - side); px <= Math.max(0, endX) + side; px++) {
+          const d = (py * ux - px * uy) * way;
+          if (d < 2 || d >= long) continue;
+          const f = d / long;
+          const off = Math.abs(px * ux + py * uy - Math.sin(d * 0.07 + k) * f * 2);
+          if (off > side) continue;
+          // Knots run out along it, each brighter than what lies between them.
+          const gone = d * 0.16 - (tick % 163840) * 0.0375;
+          const knot = smooth(0.35, 0.75, noise(gone, way + 3 + k, 256, 83));
+          const wide = thick * (0.7 + 1.6 * f * knot) + 0.7;
+          if (off >= wide) continue;
+          const beam = share * (1 - f) ** 0.7 * (0.14 + 1.05 * knot) * (1 - off / wide);
+          lay(x + px, y + py, heatAt(0.05 + f * 0.7), beam, sheet);
         }
-      }
       // Where it ends it ploughs up a bow of glowing gas.
       const bow = thick * 2.6 + 1;
       for (let off = -bow; off <= bow; off += 0.5) {
@@ -125,7 +137,7 @@ export function makeLife(
     const flat = Math.max(open, 0.6 / r);
     const cast = hash(k, 41) * TURN;
     const box = Math.ceil(r * 1.15);
-    const dots: Disc["dots"][number][] = [];
+    const dots: Dot[] = [];
     for (let py = -box; py <= box; py++)
       for (let px = -box; px <= box; px++) {
         const a = (px * ux + py * uy) / r;
@@ -135,13 +147,21 @@ export function makeLife(
         // The near rim is seen from outside, where it is thick with cold dust.
         const lip = near && high > 0 && out > 1 && Math.abs(a) < 0.97;
         if (lip && high - flat * Math.sqrt(1 - a * a) < 0.09) {
-          dots.push({ x: px, y: py, color: blend(ember, shade, 0.75), share: 0.7 * (1 - a * a) });
+          dots.push({
+            x: px,
+            y: py,
+            color: blend(ember, shade, 0.75),
+            share: 0.7 * (1 - a * a),
+            ring: -1,
+            round: 0,
+          });
           continue;
         }
         if (out > 1) continue;
         let share = 1;
+        const turn = Math.atan2(b, a);
+        const ring = near ? WORLDS.filter(({ out: gap }) => out > gap).length : -1;
         if (near) {
-          const turn = Math.atan2(b, a);
           share *= 0.66 + 0.6 * noise(out * r * 0.42, 2 + Math.sin(turn + k) * 0.5, 256, 60 + k);
           for (const { out: gap, size: wide } of WORLDS) {
             const past = (out - gap) / (wide * 0.9);
@@ -152,14 +172,18 @@ export function makeLife(
           share *= b > 0 ? 0.82 : 1.1;
         }
         share *= smooth(1.02, near ? 0.8 : 0.4, out) * (1.15 - 0.5 * out);
-        if (share > 0.04) dots.push({ x: px, y: py, color: heatAt(out), share });
+        if (share > 0.04) {
+          // They trail, as what is farther out falls behind.
+          const round = (turn / TURN + 2 - out * 0.5) % 1;
+          dots.push({ x: px, y: py, color: heatAt(out), share, ring, round });
+        }
       }
     const made = { at, dots };
     discs[k] = made;
     return made;
   };
 
-  const system = (star: Young, tick: number) => {
+  const system = (star: Young, tick: number, flare: number) => {
     const { x, y, k, sheet, age, lit, size: own, lean, open, jet } = star;
     const r = Math.max(2, own * size);
     const [ux, uy] = [Math.cos(lean), Math.sin(lean)];
@@ -167,8 +191,14 @@ export function makeLife(
     const fresh = 1 - smooth(1.5 + own * 0.12, 4 + own * 0.35, age);
     if (jet && fresh > 0) jets(star, tick, lit * fresh);
     const whole = lit * (1 - 0.35 * smooth(8, 14, age));
-    for (const dot of discOf(star).dots)
-      lay(x + dot.x, y + dot.y, dot.color, whole * dot.share, sheet);
+    const gone = RINGS.map((seconds) => (tick % (seconds * 8)) / (seconds * 8));
+    for (const { x: dx, y: dy, color, share, ring, round } of discOf(star).dots) {
+      const clump =
+        ring < 0
+          ? 1
+          : 0.62 + 0.8 * noise((round - (gone[ring] as number) + 1) * CLUMPS, ring, CLUMPS, 90 + k);
+      lay(x + dx, y + dy, color, whole * share * clump, sheet);
+    }
     const grown = smooth(3, 7, age) * lit;
     const orbit = (before: boolean) => {
       if (grown <= 0 || r < FAR) return;
@@ -196,20 +226,20 @@ export function makeLife(
       });
     };
     orbit(false);
-    shine(star, tick, r < FAR ? 0.6 : 0.5 + r * 0.045, r < FAR ? 1 : 2 + r * 0.45);
+    shine(star, tick, flare, r < FAR ? 0.6 : 0.5 + r * 0.045, r < FAR ? 1 : 2 + r * 0.45);
     orbit(true);
   };
 
   /** A star itself, with the cross a bright one has in a telescope. */
-  const shine = (star: Young, tick: number, r: number, long: number) => {
+  const shine = (star: Young, tick: number, flare: number, r: number, long: number) => {
     const { x, y, k, sheet, lit } = star;
     const great = star.kind === "great";
-    // Each breathes in its own time, too slowly to be seen at it.
-    const breath = 0.92 + 0.08 * Math.sin((tick % 1e6) / (52 + 31 * hash(k, 7)) + k * 2.4);
-    const reach = long * breath * lit;
+    const breath = swell(breathing(k, great, tick));
+    const reach = long * (1 + 0.34 * breath + 1.1 * flare) * lit;
+    const strong = Math.min(1, 0.84 + 0.16 * breath + flare) * lit;
     for (let d = 1; d <= reach; d++) {
-      const share = lit * (1 - d / (reach + 1)) ** 1.3;
-      const slant = great && d < reach * 0.4 ? lit * 0.6 * (1 - d / (reach * 0.4)) : 0;
+      const share = strong * (1 - d / (reach + 1)) ** 1.3;
+      const slant = great && d < reach * 0.4 ? strong * 0.6 * (1 - d / (reach * 0.4)) : 0;
       for (const [px, py] of [
         [d, 0],
         [-d, 0],

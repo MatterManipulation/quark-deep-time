@@ -309,6 +309,8 @@ export interface Dust {
 export interface Gas {
   body: Float32Array;
   edge: Float32Array;
+  /** Where the gas at a place was before the eddies carried it there, in lengths of the plan. */
+  from: (u: number, v: number) => readonly [across: number, down: number];
 }
 export interface Form {
   heart: { x: number; y: number };
@@ -459,6 +461,7 @@ export function makeForm(width: number, height: number): Form {
         shed[i] =
           Math.exp(-Math.abs(own - 1) / (5 + 9 * wisp)) *
           smooth(0.36, 0.7, wisp) *
+          smooth(9, 2, own) *
           (1.1 - 0.7 * clump);
       }
       if (own <= 0) continue;
@@ -527,7 +530,7 @@ export function makeForm(width: number, height: number): Form {
         thick * (0.24 + 0.46 * strands(u * 0.026, v * 0.026, 5, seed + 21)) + front * 0.35 * strong;
       edge[i] = front ** 3 * strong;
     }
-    return { body, edge };
+    return { body, edge, from: carried };
   };
 
   const stars = BIRTHS.map((birth): Newborn => {
