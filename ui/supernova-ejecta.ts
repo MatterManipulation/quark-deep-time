@@ -2,11 +2,12 @@ import { smooth } from "./scene-noise.ts";
 import type { Steps } from "./steps.ts";
 import { slope, turned3, value3 } from "./supernova-noise.ts";
 import { EMBER, GOLD, overBall, SEA, type Sheet, sheetOf } from "./supernova-sheet.ts";
+import { boundsOf } from "./supernova-tiles.ts";
 
 /** What the star was made of, blown apart: shells within shells, from its heart outward. */
 const SHELLS = [0.7, 0.78, 0.85, 0.92] as const;
 /** Parcels along each edge of a shell's six sides. */
-const MANY = 169;
+export const EJECTA = 169;
 interface Flow {
   /** How many of its eddies there are to a radius. */
   often: number;
@@ -34,12 +35,12 @@ const hueOf = (element: number) =>
 
 /** The gas of the star itself, as it flies apart. Each sheet starts smooth, and `broad` and
  * `fine` say where the flows gather it: into filaments, and into knots where those meet. */
-export function* ejectaInSteps(): Steps<Sheet[]> {
+export function* ejectaInSteps(many: number): Steps<Sheet[]> {
   const sheets: Sheet[] = [];
   for (const [shell, own] of SHELLS.entries())
     for (let side = 0; side < 6; side++) {
-      const sheet = sheetOf(MANY, MANY);
-      yield* overBall(side, MANY, (i, nx, ny, nz) => {
+      const sheet = sheetOf(many, EJECTA);
+      yield* overBall(side, many, (i, nx, ny, nz) => {
         const at = i * 3;
         // No star blows up evenly.
         const lobes =
@@ -89,7 +90,7 @@ export function* ejectaInSteps(): Steps<Sheet[]> {
           (shell - 1.5) * 0.12;
         sheet.hue[i] = hueOf(element);
       });
-      sheets.push(sheet);
+      sheets.push({ ...sheet, bounds: boundsOf(sheet) });
       yield;
     }
   return sheets;

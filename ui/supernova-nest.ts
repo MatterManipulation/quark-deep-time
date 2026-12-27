@@ -50,7 +50,7 @@ function cloudAt(x: number, y: number, z: number): number {
   let sum = 0;
   for (let k = 0; k < EDDIES.length; k++) {
     const { often, strength } = EDDIES[k] as (typeof EDDIES)[number];
-    const own = noise3(a * often, b * often, c * often, 181 + k);
+    const own = value3(a * often, b * often, c * often, 181 + k);
     sum += strength * (k < 2 ? own : 0.22 - Math.abs(own));
   }
   return sum;

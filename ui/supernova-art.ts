@@ -3,11 +3,11 @@ import { pixelArt } from "@matter/ui";
 import type { Scene } from "./SceneStage.tsx";
 import { smooth } from "./scene-noise.ts";
 import { keep, type Steps } from "./steps.ts";
-import { faceInSteps, shineBall } from "./supernova-ball.ts";
+import { shineBall } from "./supernova-ball.ts";
 import { beatAt, lensAt, type Moment, momentAt } from "./supernova-day.ts";
 import { shineDust, shineSmoke, WINDS } from "./supernova-dust.ts";
-import { ejectaInSteps } from "./supernova-ejecta.ts";
-import { fireballInSteps, shineFireball } from "./supernova-fireball.ts";
+import { shineFireball } from "./supernova-fireball.ts";
+import { gasFor, gasLater, gasSoon, isCoarse, takes } from "./supernova-gas.ts";
 import { glintsOf } from "./supernova-glints.ts";
 import { CELL, glowOf } from "./supernova-glow.ts";
 import { shineHeart, type Wind, windOf } from "./supernova-heart.ts";
@@ -26,24 +26,31 @@ import {
   type Sheet,
   settle,
   shineSheet,
-  tilesOf,
 } from "./supernova-sheet.ts";
-import { shockInSteps } from "./supernova-shock.ts";
 import { skyInSteps } from "./supernova-sky.ts";
 import { type Ball, starsOf } from "./supernova-stars.ts";
+import { seenTiles } from "./supernova-tiles.ts";
 
-/** The next picture's light is gathered over so many ticks, while the last one is painted:
- * fewer when there is little to gather, and ten seconds at the most. */
-const ROUND = { least: 28, most: 80 } as const;
-/** How much of that work a tick does. */
-const LOAD = 12000;
-/** The clock has jumped when the hour, or the tick, is this far from the last picture's. */
-const LEAP = { hours: 0.025, ticks: ROUND.most * 2 } as const;
+/** The next picture's light is gathered over so many ticks, while the last one is painted: more on
+ * a small stage, where all moves by fewer pixels. */
+const ROUNDS = { small: 120, large: 80 } as const;
+/** A sheet is drawn by every other parcel where they lie nearer to each other than this, in pixels,
+ * and so is what the flash lights on a small stage, where its finest threads can't be told apart. */
+const DENSE = { all: 0.8, echo: 1.6 } as const;
+/** The clock has jumped when the hour is this far from the last picture's, or the tick by so many
+ * rounds. */
+const LEAP = { hours: 0.025, rounds: 2 } as const;
 /** The clock's hour moves on once a minute. The pictures follow it at an even pace, so that nothing
  * lurches: by so many hours a tick at the most, a little faster than time goes. */
 const FOLLOWS = 1.15 / 28800;
 /** How long the scene is prepared for at a time, in milliseconds: half a frame. */
 const SLICE = 8;
+/** How long a tick works at the gas that later hours take, in milliseconds, and at the gas that a
+ * jump of the clock takes at once, while the last picture stays. */
+const WORK = { ahead: 1.5, jump: 40 } as const;
+/** With motion reduced hardly any ticks come, and the gas is worked at this often instead, in
+ * milliseconds. */
+const PAUSE = 40;
 const TILE = CELL;
 /** How many of a tile's pixels are painted anew each tick where the pulsar's wind blows. */
 const BLOWS = 4;
@@ -73,12 +80,6 @@ const WISPS = {
   shine: [0.85, 0.65, 0.7, 0],
 } as const;
 
-/** The gas is the same on every stage and in every theme. */
-const ejecta = keep(ejectaInSteps);
-const shock = keep(shockInSteps);
-const face = keep(faceInSteps);
-const fireball = keep(fireballInSteps);
-
 /** A part of a picture's light: how many steps it takes, how heavy one is, and what does it. */
 interface Part {
   steps: number;
@@ -96,8 +97,13 @@ interface Aim {
   ball: Ball;
   parts: Part[];
   heavy: number;
-  /** How many ticks it is spread over. */
-  round: number;
+}
+
+/** Goes on with some work for so many milliseconds, and says whether it is done. */
+function goOn(work: Steps<void>, ms: number): boolean {
+  const until = performance.now() + ms;
+  while (!work.next().done) if (performance.now() >= until) return false;
+  return true;
 }
 
 /** Supernova: a giant star dies, and what it was made of goes out into space. */
@@ -112,6 +118,9 @@ export function createSupernova(
   const unit = Math.sqrt(size);
   const data = new Uint8ClampedArray(size * 4);
   const words = new Uint32Array(data.buffer);
+  const coarse = isCoarse(small, unit);
+  const round = coarse ? ROUNDS.small : ROUNDS.large;
+  const gas = gasFor(coarse);
   const isPaper = hasPaperFire(palette);
   const ink = inksOf(palette, small);
   const sky = keep(() => skyInSteps(width, height));
@@ -175,14 +184,16 @@ export function createSupernova(
       eye = lens,
     ) => {
       for (const sheet of all) {
+        const seen = seenTiles(sheet, eye, { ...pose, ball: hides }, coming);
+        if (seen.length === 0) continue;
         const spacing = (pose.radius * 1.57) / sheet.across;
-        const stride = spacing < 0.8 ? 2 : 1;
+        const stride = spacing < (coarse && pose.flash ? DENSE.echo : DENSE.all) ? 2 : 1;
         parts.push({
-          steps: tilesOf(sheet),
+          steps: seen.length,
           // Light that runs on takes about twice the work.
           heavy: (heavy * (1 + pose.soft)) / stride ** 2,
           shine: (from, to) =>
-            shineSheet(sheet, from, to, eye, { ...pose, ball: hides, stride }, coming),
+            shineSheet(sheet, seen.slice(from, to), eye, { ...pose, ball: hides, stride }, coming),
         });
       }
     };
@@ -205,21 +216,23 @@ export function createSupernova(
           );
       },
     });
+    const face = takes.face(m) ? gas.face.get() : undefined;
     if (m.solid > 0 && ball > 0.5)
       parts.push({
         steps: height,
         heavy: Math.min(width, ball * 2) * 2,
-        shine: (from, to) => shineBall(face.get(), from, to, m, tick, lens, ball, isPaper, coming),
+        shine: (from, to) => shineBall(face, from, to, m, tick, lens, ball, isPaper, coming),
       });
     /** The light of a parcel, so that gas is as bright on every stage and at every size. */
     const spread = (radius: number, per: number) => per * 18 * (radius / 700) ** 2;
-    if (m.solid > 0 && m.torn > 0.01)
+    if (takes.fireball(m)) {
+      const fireball = gas.fireball.get();
       parts.push({
         steps: height,
         heavy: Math.min(width, ball * 3) * 6,
-        shine: (from, to) =>
-          shineFireball(fireball.get(), from, to, m, lens, ball, isPaper, coming),
+        shine: (from, to) => shineFireball(fireball, from, to, m, lens, ball, isPaper, coming),
       });
+    }
     if (m.starlight > 0.01) {
       const { wide, high } = coming.levels[1] as Level;
       parts.push({
@@ -228,7 +241,7 @@ export function createSupernova(
         shine: (from, to) => shineDust(from, to, m, lens, unit, ball, coming),
       });
     }
-    if (m.echoes > 0.01 && m.echo > 0) {
+    if (takes.echo(m)) {
       const { wide, high } = coming.levels[1] as Level;
       parts.push({
         steps: high,
@@ -242,7 +255,7 @@ export function createSupernova(
         const radius = size * out;
         const s = spread(radius, m.echoes * ECHOES);
         sheets(
-          ejecta.get(),
+          gas.ejecta.get(),
           300,
           {
             radius,
@@ -258,10 +271,10 @@ export function createSupernova(
         );
       }
     }
-    if (m.ejecta > 0.01) {
+    if (takes.ejecta(m)) {
       const radius = m.blast * unit;
       const s = spread(radius, 0.3 * m.ejecta);
-      sheets(ejecta.get(), 900, {
+      sheets(gas.ejecta.get(), 900, {
         radius,
         broad: m.broad * (1 + 0.05 * Math.sin(works)),
         fine: m.fine * (1 + 0.16 * Math.cos(works)),
@@ -270,12 +283,12 @@ export function createSupernova(
         soft: 0,
       });
     }
-    if (m.wisps > 0.01) {
+    if (takes.wisps(m)) {
       // The light that finds them moves on, and so they come and go.
       const radius = m.front * unit * WISPS.out;
       const s = spread(radius, m.wisps);
       sheets(
-        ejecta.get(),
+        gas.ejecta.get(),
         300,
         {
           radius,
@@ -297,10 +310,10 @@ export function createSupernova(
         shine: (from, to) => shineHeart(from, to, m, lens, unit, coming),
       });
     }
-    if (m.shock > 0.01) {
+    if (takes.shock(m)) {
       const radius = m.front * unit;
       const s = spread(radius, 0.42 * m.shock);
-      sheets(shock.get(), 120 + 130 * m.clears, {
+      sheets(gas.shock.get(), 120 + 130 * m.clears, {
         radius,
         broad: Math.cos(ripples),
         fine: Math.sin(ripples),
@@ -335,9 +348,6 @@ export function createSupernova(
     const lens = lensAt(moment, now, width, height);
     const parts = partsOf(moment, now, lens);
     const heavy = parts.reduce((sum, part) => sum + part.steps * part.heavy, 0);
-    const round = Math.round(
-      Math.min(ROUND.most, Math.max(ROUND.least, (heavy + size / 2) / LOAD)),
-    );
     const wind = windOf(moment, lens, unit);
     // Nothing shines through the star, nor through the blast while it is one great fire.
     const ball = {
@@ -345,7 +355,7 @@ export function createSupernova(
       y: lens.y,
       radius: moment.solid > 0.1 ? moment.ball * unit * 1.08 : 0,
     };
-    return { tick, hour, moment, lens, wind, ball, parts, heavy, round };
+    return { tick, hour, moment, lens, wind, ball, parts, heavy };
   };
   /** Gathers the light between two shares of the whole work. */
   const gather = ({ parts, heavy }: Aim, from: number, to: number) => {
@@ -411,12 +421,13 @@ export function createSupernova(
   const isNear = (tick: number, hour: number) =>
     aim !== undefined &&
     Math.abs(later(hour, aim.hour)) < LEAP.hours &&
-    Math.abs(tick - aim.tick) <= LEAP.ticks;
+    Math.abs(tick - aim.tick) <= LEAP.rounds * round;
 
   function* begin(tick: number): Steps<void> {
-    for (const part of [face, fireball, ejecta, shock]) yield* part.steps();
+    const hour = hourAt(tick);
+    yield* gasSoon(gas, hour);
     yield* stars.steps();
-    const now = aimAt(tick, hourAt(tick));
+    const now = aimAt(tick, hour);
     for (let k = 0; k < 64; k++) {
       gather(now, k / 64, (k + 1) / 64);
       yield;
@@ -431,19 +442,29 @@ export function createSupernova(
     done = 0;
   }
   let starting: Steps<void> | undefined;
+  let rest: Steps<void> | undefined;
+  /** Works at the gas that the hours from this one on take, and says whether all is made. */
+  const workAhead = (hour: number) => {
+    rest ??= gasLater(gas, hour);
+    return goOn(rest, WORK.ahead);
+  };
+  let resting = false;
+  const workBetween = (hour: number) => {
+    resting = true;
+    if (!workAhead(hour)) setTimeout(workBetween, PAUSE, hour);
+  };
   return {
     pixels: { width, height, data },
     prepare(tick) {
       if (aim) return false;
       starting ??= begin(tick);
-      const until = performance.now() + SLICE;
-      while (performance.now() < until) if (starting.next().done) return false;
-      return true;
+      return !goOn(starting, SLICE);
     },
     draw(tick, still = false) {
       const hour = hourAt(tick);
       if (still && held && aim && Math.abs(later(hour, aim.hour)) < LEAP.hours) return false;
       if (still || held || !isNear(tick, hour)) {
+        if (aim && !still && !goOn(gasSoon(gas, hour), WORK.jump)) return false;
         aim = aimAt(tick, hour, still);
         gather(aim, 0, 1);
         turnOver(aim);
@@ -454,22 +475,24 @@ export function createSupernova(
         paint(0, order.length, now, aim.wind);
         liven(now, aim);
         [done, held] = [0, still];
+        if (still && !resting) workBetween(hour);
         return true;
       }
       if (done === 0) {
         // It will be seen once it is gathered, and so it is of that moment.
-        const { tick: before, hour: last, round } = aim as Aim;
+        const { tick: before, hour: last } = aim as Aim;
         const most = FOLLOWS * Math.max(0, tick + round - before);
         const goes = Math.max(-most, Math.min(most, later(hour, last)));
         aim = aimAt(tick + round, (last + goes + 24) % 24);
       }
+      workAhead(hour);
       const now = aim as Aim;
-      const share = (part: number) => Math.floor((order.length * part) / now.round);
+      const share = (part: number) => Math.floor((order.length * part) / round);
       glow.moveOn(tick, false);
       paint(share(done), share(done + 1), tick, (seen as Aim).wind);
-      gather(now, done / now.round, (done + 1) / now.round);
+      gather(now, done / round, (done + 1) / round);
       done++;
-      if (done === now.round) {
+      if (done === round) {
         turnOver(now);
         done = 0;
       }

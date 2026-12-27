@@ -14,9 +14,6 @@ import {
   SEA,
 } from "./supernova-sheet.ts";
 
-/** The blast's gas is worked out in a box this many places a side. */
-const SIDE = 92;
-const LAYER = SIDE * SIDE;
 /** How far the blast may reach beyond its mean edge, in its radii: half the box. */
 const REACH = 1.6;
 /** Its clumps, large to small. */
@@ -37,17 +34,20 @@ const BRIGHT = [-0.52, -0.62, 0.59] as const;
 /** How much farther than its mean edge the gas at each place reaches, and how deep the place
  * lies in a crease between clumps. */
 export interface Fireball {
+  /** They are known in a box of so many places a side. */
+  side: number;
   bulges: Float32Array;
   creases: Float32Array;
 }
 
-export function* fireballInSteps(): Steps<Fireball> {
-  const bulges = new Float32Array(LAYER * SIDE);
-  const creases = new Float32Array(LAYER * SIDE);
-  const at = (k: number) => ((k + 0.5) / SIDE) * 2 * REACH - REACH;
-  for (let i = 0; i < SIDE * SIDE * SIDE; i++) {
-    if (i % (SIDE * 4) === 0) yield;
-    const [x, y, z] = [at(i % SIDE), at(Math.floor(i / SIDE) % SIDE), at(Math.floor(i / LAYER))];
+export function* fireballInSteps(side: number): Steps<Fireball> {
+  const layer = side * side;
+  const bulges = new Float32Array(layer * side);
+  const creases = new Float32Array(layer * side);
+  const at = (k: number) => ((k + 0.5) / side) * 2 * REACH - REACH;
+  for (let i = 0; i < side * side * side; i++) {
+    if (i % (side * 4) === 0) yield;
+    const [x, y, z] = [at(i % side), at(Math.floor(i / side) % side), at(Math.floor(i / layer))];
     const r = Math.sqrt(x * x + y * y + z * z);
     if (r > REACH) continue;
     const lobes = turnedValue3(x * 0.9, y * 0.9, z * 0.9, 3);
@@ -71,15 +71,22 @@ export function* fireballInSteps(): Steps<Fireball> {
     bulges[i] = 0.75 * lobes + 0.95 * clumps;
     creases[i] = crease;
   }
-  return { bulges, creases };
+  return { side, bulges, creases };
 }
 
 /** Looks up what is between eight places of the box: `i` is the first, and `fx`, `fy` and `fz`
  * how far it is on from there. */
-function pick(from: Float32Array, i: number, fx: number, fy: number, fz: number): number {
-  const j = i + SIDE;
-  const k = i + LAYER;
-  const l = k + SIDE;
+function pick(
+  from: Float32Array,
+  side: number,
+  i: number,
+  fx: number,
+  fy: number,
+  fz: number,
+): number {
+  const j = i + side;
+  const k = i + side * side;
+  const l = k + side;
   const gx = 1 - fx;
   return (
     (((from[i] as number) * gx + (from[i + 1] as number) * fx) * (1 - fy) +
@@ -93,7 +100,7 @@ function pick(from: Float32Array, i: number, fx: number, fy: number, fz: number)
 
 /** Lays the blast on rows `from` to `to`: gas thrown out unevenly, seen from outside. */
 export function shineFireball(
-  { bulges, creases }: Fireball,
+  { side, bulges, creases }: Fireball,
   from: number,
   to: number,
   { torn, solid, hour }: Moment,
@@ -116,8 +123,9 @@ export function shineFireball(
   const thick = THICK * torn * Math.min(1, solid * 2);
   // As it thins, we see ever deeper into it.
   const sinks = 0.85 * (1 - solid);
-  const scale = SIDE / (2 * REACH);
-  const inmost = SIDE - 1.001;
+  const layer = side * side;
+  const scale = side / (2 * REACH);
+  const inmost = side - 1.001;
   const glow = torn * solid * (0.75 - 0.4 * cools);
   for (let y = top; y < foot; y++)
     for (let x = left; x < right; x++) {
@@ -137,20 +145,20 @@ export function shineFireball(
         const by = Math.min(inmost, Math.max(0, (py * cl + z * sl + REACH) * scale - 0.5));
         const bz = Math.min(inmost, Math.max(0, (deep * ct + px * st + REACH) * scale - 0.5));
         const [xi, yi, zi] = [bx | 0, by | 0, bz | 0];
-        const i = zi * LAYER + yi * SIDE + xi;
+        const i = zi * layer + yi * side + xi;
         const [fx, fy, fz] = [bx - xi, by - yi, bz - zi];
-        const depth = 1 + uneven * pick(bulges, i, fx, fy, fz) - r - sinks;
+        const depth = 1 + uneven * pick(bulges, side, i, fx, fy, fz) - r - sinks;
         if (depth <= 0) {
           const step = Math.max(LEAST, -0.5 * depth);
           haze += step * Math.exp(11 * depth);
           z -= step;
           continue;
         }
-        const clot = Math.min(1, 0.9 * pick(creases, i, fx, fy, fz));
+        const clot = Math.min(1, 0.9 * pick(creases, side, i, fx, fy, fz));
         const lit = (px * BRIGHT[0] + py * BRIGHT[1] + z * BRIGHT[2]) / r;
-        const side = 0.22 + 0.78 * smooth(-0.5, 0.8, lit);
+        const faces = 0.22 + 0.78 * smooth(-0.5, 0.8, lit);
         // Its skin has cooled and its depths have not, but for the clots in them.
-        const heat = side * (1 - 0.95 * clot) * (0.35 + 0.8 * smooth(0, SKIN, depth));
+        const heat = faces * (1 - 0.95 * clot) * (0.35 + 0.8 * smooth(0, SKIN, depth));
         const hides = clear * (1 - Math.exp(-thick * STEP * Math.min(1, depth / SOFT)));
         red += hides * (0.07 + 1.25 * heat);
         gold += hides * (6 - 3.4 * cools) * Math.max(0, heat - 0.4 - 0.08 * cools) ** 1.3;

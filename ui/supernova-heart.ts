@@ -45,10 +45,10 @@ export function shineHeart(
       const v = by2 * ca - bx * sa;
       const far = Math.sqrt(u * u * 0.8 + v * v * 1.25);
       if (far > 1) continue;
-      const cloud = noise3(u * 2.1 + 0.7 * v, v * 2.3 - 0.6 * u, 0.9 * u + 0.8 * v + 1.7, 151);
+      const cloud = value3(u * 2.1 + 0.7 * v, v * 2.3 - 0.6 * u, 0.9 * u + 0.8 * v + 1.7, 151);
       const fibres =
-        noise3(u * 3.6 + v * 5 + cloud, v * 9 - u * 2 + cloud, 2 * u - 4 * v, 152) +
-        0.6 * noise3(u * 9 + v * 11, v * 21 - u * 4 + 2 * cloud, 5 * u - 9 * v, 153);
+        value3(u * 3.6 + v * 5 + cloud, v * 9 - u * 2 + cloud, 2 * u - 4 * v, 152) +
+        0.6 * value3(u * 9 + v * 11, v * 21 - u * 4 + 2 * cloud, 5 * u - 9 * v, 153);
       const haze = (1 - far) ** 1.3 * (0.75 + 0.9 * cloud + 0.42 * fibres);
       const core = Math.exp(-far * 6.5);
       const gives = heart * Math.max(0, 1.15 * haze + 0.9 * core);

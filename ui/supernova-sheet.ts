@@ -18,6 +18,10 @@ export interface Sheet {
   light: Float32Array;
   /** Which kind of light it gives: between two whole numbers, some of both. */
   hue: Float32Array;
+  /** How many parcels of the finest sheet of its gas each of its own stands for. */
+  stands: number;
+  /** Where its tiles are, as `boundsOf` found. */
+  bounds: Float32Array;
 }
 
 /** Where the eye is. */
@@ -100,22 +104,23 @@ const FITS_SOFT = [70, 280] as const;
 /** The most spots one piece is drawn with, a side. */
 const SPOTS = 14;
 /** Gas nearer the eye than this share of the way to the blast is not seen. */
-const NEAREST = 0.3;
+export const NEAREST = 0.3;
 /** How far off the stage a piece may start and still reach it, in pixels. */
 const EDGE = 24;
 /** Gas seen this many times larger than at the blast starts to fade, and has gone after so
  * many more. */
 const [NEAR, FADES] = [1.12, 0.36] as const;
+export const FADED = NEAR + FADES;
 /** Light too weak to be seen, a pixel. */
 const FAINTEST = 0.004;
 /** The same for a sheet whose light runs on, where a piece left out would show as a hole. */
 const FAINTEST_SOFT = 0.0005;
 /** Pieces along each side of a tile, which is drawn or passed over as one. */
-const TILE = 28;
+export const TILE = 28;
 const WIDE = TILE + 1;
 
 /** How many tiles a sheet has. */
-export const tilesOf = ({ across, down }: Sheet) =>
+export const tilesOf = ({ across, down }: Pick<Sheet, "across" | "down">) =>
   Math.ceil((across - 1) / TILE) * Math.ceil((down - 1) / TILE);
 
 /** Where each parcel of a tile is seen, and how much larger for being near; 0 where it
@@ -132,17 +137,16 @@ const CLEARS = [0.52, 0.86] as const;
 const TEARS = [0.92, 0.975] as const;
 const SHREDS = 11;
 
-/** Adds the light of tiles `from` to `to` of a sheet. */
+/** Adds the light of some of a sheet's tiles. */
 export function shineSheet(
   sheet: Sheet,
-  from: number,
-  to: number,
+  some: readonly number[],
   lens: Lens,
   pose: Pose,
   light: Light,
 ) {
   const tiles = Math.ceil((sheet.across - 1) / TILE);
-  for (let tile = from; tile < to; tile++) {
+  for (const tile of some) {
     const left = (tile % tiles) * TILE;
     const top = Math.floor(tile / tiles) * TILE;
     const columns = Math.min(TILE, sheet.across - 1 - left);
@@ -241,7 +245,7 @@ function shineTile(
   pose: Pose,
   { width, height, levels }: Light,
 ) {
-  const { across, light, hue } = sheet;
+  const { across, light, hue, stands } = sheet;
   const { shine, stride, thin, radius, soft } = pose;
   const right = width + EDGE;
   const foot = height + EDGE;
@@ -259,7 +263,7 @@ function shineTile(
       const i = (top + row) * across + left + k;
       const which = Math.round(hue[i] as number);
       const own = (light[i] as number) * (lit[a] as number);
-      let each = larger * larger * covers;
+      let each = larger * larger * covers * stands;
       let gives = own * (shine[which] as number) * each;
       if (gives < 1e-4 || !nearer[a + stride] || !nearer[b] || !nearer[b + stride]) continue;
       const x0 = seenX[a] as number;
@@ -423,11 +427,13 @@ export function* overBall(
   }
 }
 
-export function sheetOf(across: number, down: number): Sheet {
-  const parcels = across * down;
+/** A sheet yet to be filled, on a grid that may be coarser than the `finest` of its gas. */
+export function sheetOf(many: number, finest: number): Omit<Sheet, "bounds"> {
+  const parcels = many * many;
   return {
-    across,
-    down,
+    across: many,
+    down: many,
+    stands: ((finest - 1) / (many - 1)) ** 2,
     rest: new Float32Array(parcels * 3),
     broad: new Float32Array(parcels * 3),
     fine: new Float32Array(parcels * 3),

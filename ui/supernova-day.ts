@@ -3,10 +3,14 @@ import type { Lens } from "./supernova-sheet.ts";
 type Points = readonly (readonly [hour: number, value: number])[];
 
 /** A value through the day by way of `points`, without a corner or an overshoot, and round
- * midnight. */
-export function through(points: Points): (hour: number) => number {
+ * midnight, by when it has gone up by `gains`. */
+function through(points: Points, gains = 0): (hour: number) => number {
   const [first, last] = [points[0], points.at(-1)] as [Points[number], Points[number]];
-  const all = [[last[0] - 24, last[1]] as const, ...points, [first[0] + 24, first[1]] as const];
+  const all = [
+    [last[0] - 24, last[1] - gains] as const,
+    ...points,
+    [first[0] + 24, first[1] + gains] as const,
+  ];
   const rises = all.slice(1).map(([hour, value], k) => {
     const [before, had] = all[k] as Points[number];
     return (value - had) / (hour - before);
@@ -36,9 +40,40 @@ export function through(points: Points): (hour: number) => number {
   };
 }
 
-/** The story by the clock: a red supergiant until about nine, its blast and the echo of its
- * light in the morning, the remnant through the working day, its last curtains in the
- * evening, new stars at night, and one of those the next giant. Sizes are shares of the stage's side, were it square. */
+/** The hour of the story at each hour of the clock. The star breaks open at five in the afternoon,
+ * when most people are there, and the story takes its time from an hour before until night. It
+ * goes fastest where little moves: past the curtains, and the nebula with its new stars. */
+const storyAt = through(
+  [
+    [0, 12.35],
+    [3, 13.3],
+    [6, 14.35],
+    [8, 15.2],
+    [9.5, 16.2],
+    [10.25, 17.4],
+    [11, 19.4],
+    [11.5, 21.3],
+    [12, 23.1],
+    [12.5, 24.8],
+    [13, 26.1],
+    [13.5, 27],
+    [14, 28.1],
+    [14.5, 29.2],
+    [15.25, 30.6],
+    [16, 31.75],
+    [16.5, 32.42],
+    [17, 32.94],
+    [17.5, 33.38],
+    [18.5, 34.1],
+    [20, 34.8],
+    [22, 35.6],
+  ],
+  24,
+);
+
+/** The story by its own hours: a red supergiant until about nine, its blast and the echo of its
+ * light, the remnant from noon on, its last curtains at six, new stars from nine, and one of
+ * those the next giant. Sizes are shares of the stage's side, were it square. */
 const PATHS = {
   // The star, and then the ball of its blast while that can't be seen through.
   ball: through([
@@ -375,9 +410,12 @@ const PATHS = {
     [23, 0.4],
   ]),
 } as const;
+/** `hour` is the story's. */
 export type Moment = Record<keyof typeof PATHS, number> & { hour: number };
 
-export function momentAt(hour: number): Moment {
+/** What the story has come to at an hour of the clock. */
+export function momentAt(clock: number): Moment {
+  const hour = storyAt(clock) % 24;
   const moment = { hour } as Moment;
   for (const name in PATHS) {
     const key = name as keyof typeof PATHS;

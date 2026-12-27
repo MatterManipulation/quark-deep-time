@@ -2,6 +2,7 @@ import { smooth } from "./scene-noise.ts";
 import type { Steps } from "./steps.ts";
 import { slope, turned3, turnedValue3 } from "./supernova-noise.ts";
 import { BLUE, EMBER, GOLD, overBall, SEA, type Sheet, sheetOf } from "./supernova-sheet.ts";
+import { boundsOf } from "./supernova-tiles.ts";
 
 /** Every crumple of the front: how many to a radius, how steep, and how far it gathers the
  * gas along the front, which is where threads split and cross. */
@@ -19,7 +20,7 @@ const SKINS = [
   { own: 1, gathered: 0.8, rough: 1, bright: 1 },
   { own: 0.9, gathered: 0.95, rough: 1.45, bright: 0.9 },
 ] as const;
-const MANY = 225;
+export const SHOCK = 225;
 /** How high its ripples are, in its radii. */
 const RIPPLES = 0.028;
 
@@ -31,12 +32,12 @@ const hueOf = (cooled: number) =>
 
 /** The front of the blast, a skin round everything it has swept up, crumpled where it met
  * thicker gas, and behind it the gas as it cools. */
-export function* shockInSteps(): Steps<Sheet[]> {
+export function* shockInSteps(many: number): Steps<Sheet[]> {
   const sheets: Sheet[] = [];
   for (const [skin, { own, gathered, rough, bright }] of SKINS.entries())
     for (let side = 0; side < 6; side++) {
-      const sheet = sheetOf(MANY, MANY);
-      yield* overBall(side, MANY, (i, nx, ny, nz) => {
+      const sheet = sheetOf(many, SHOCK);
+      yield* overBall(side, many, (i, nx, ny, nz) => {
         const at = i * 3;
         let out = own;
         let [x, y, z] = [nx, ny, nz];
@@ -78,7 +79,7 @@ export function* shockInSteps(): Steps<Sheet[]> {
           (skin ? 0.16 : -0.1);
         sheet.hue[i] = hueOf(cooled);
       });
-      sheets.push(sheet);
+      sheets.push({ ...sheet, bounds: boundsOf(sheet) });
       yield;
     }
   return sheets;

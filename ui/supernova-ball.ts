@@ -13,9 +13,7 @@ import {
   SEA,
 } from "./supernova-sheet.ts";
 
-/** The face of the ball is worked out on a square this many parcels a side, seen from the
- * eye, at a few moments of its boiling. */
-const SIDE = 420;
+/** How many moments of its boiling the face of the ball is worked out for. */
 const BOILS = 3;
 /** How many ticks one of them takes to become the next. */
 const LASTS = 420;
@@ -24,7 +22,9 @@ const GLOW = 5;
 /** How far beyond its mean edge the ball may reach. */
 const REACH = 1.08;
 
+/** The face as the eye sees it, on a square of so many parcels a `side`. */
 export interface Face {
+  side: number;
   /** How hot its gas is, 0 in the dark lanes to about 1.2, at each moment. */
   heat: Float32Array[];
   /** When the light breaks through each part of it, 0 to 1. */
@@ -69,20 +69,20 @@ function tiredAt(x: number, y: number, z: number): [lane: number, ember: number]
 }
 
 /** Works out the star's face as it boils. */
-export function* faceInSteps(): Steps<Face> {
-  const heat = Array.from({ length: BOILS }, () => new Float32Array(SIDE * SIDE));
-  const first = new Float32Array(SIDE * SIDE);
-  const cell = new Float32Array(SIDE * SIDE);
-  const lanes = new Float32Array(SIDE * SIDE);
-  const embers = new Float32Array(SIDE * SIDE);
-  for (let row = 0; row < SIDE; row++) {
-    for (let k = 0; k < SIDE; k++) {
-      const x = ((k + 0.5) / SIDE) * 2 - 1;
-      const y = ((row + 0.5) / SIDE) * 2 - 1;
+export function* faceInSteps(side: number): Steps<Face> {
+  const heat = Array.from({ length: BOILS }, () => new Float32Array(side * side));
+  const first = new Float32Array(side * side);
+  const cell = new Float32Array(side * side);
+  const lanes = new Float32Array(side * side);
+  const embers = new Float32Array(side * side);
+  for (let row = 0; row < side; row++) {
+    for (let k = 0; k < side; k++) {
+      const x = ((k + 0.5) / side) * 2 - 1;
+      const y = ((row + 0.5) / side) * 2 - 1;
       const flat = x * x + y * y;
       if (flat > 1.02) continue;
       const z = Math.sqrt(Math.max(0, 1 - flat));
-      const i = row * SIDE + k;
+      const i = row * side + k;
       for (let boil = 0; boil < BOILS; boil++) {
         // Round a circle in time, so that the last moment runs into the first.
         const turn = (boil / BOILS) * Math.PI * 2;
@@ -153,7 +153,7 @@ export function* faceInSteps(): Steps<Face> {
     }
     return 1 + 0.055 * out;
   });
-  return { heat, first, edge, cell, lanes, embers };
+  return { side, heat, first, edge, cell, lanes, embers };
 }
 
 /** The same fire as ink on paper, where thin ink would be pale rather than dark: it covers the
@@ -168,7 +168,8 @@ export function onPaper(solid: number, ember: number, gold: number): [number, nu
 /** Lays the star's own light on rows `from` to `to`, over whatever is there, and the glow round
  * it and the blast that follows. */
 export function shineBall(
-  face: Face,
+  /** Only wanted while it is still a star's. */
+  face: Face | undefined,
   from: number,
   to: number,
   moment: Moment,
@@ -198,16 +199,17 @@ export function shineBall(
   const at = ((tick % (LASTS * BOILS)) / LASTS + BOILS) % BOILS;
   const [now, then] = [Math.floor(at), (Math.floor(at) + 1) % BOILS];
   const by = smooth(0, 1, at - now);
-  const [a, b] = [face.heat[now] as Float32Array, face.heat[then] as Float32Array];
   const pick = (from: Float32Array, u: number, v: number) => {
-    const [xi, yi] = [Math.min(SIDE - 2, u | 0), Math.min(SIDE - 2, v | 0)];
+    const [xi, yi] = [Math.min(side - 2, u | 0), Math.min(side - 2, v | 0)];
     const [fx, fy] = [u - xi, v - yi];
-    const i = yi * SIDE + xi;
+    const i = yi * side + xi;
     return (
       ((from[i] as number) * (1 - fx) + (from[i + 1] as number) * fx) * (1 - fy) +
-      ((from[i + SIDE] as number) * (1 - fx) + (from[i + SIDE + 1] as number) * fx) * fy
+      ((from[i + side] as number) * (1 - fx) + (from[i + side + 1] as number) * fx) * fy
     );
   };
+  const { side = 0, heat: boils = [] } = face ?? {};
+  const [a, b] = [boils[now] as Float32Array, boils[then] as Float32Array];
   for (let y = top; y < foot; y++)
     for (let x = left; x < right; x++) {
       const [dx, dy] = [x + 0.5 - lens.x, y + 0.5 - lens.y];
@@ -218,7 +220,7 @@ export function shineBall(
         light[o + EMBER] = (light[o + EMBER] as number) + soft;
         light[o + GOLD] = (light[o + GOLD] as number) + soft * Math.exp(-0.8 * far);
       }
-      if (far > REACH) continue;
+      if (!face || far > REACH) continue;
       const turn = (Math.atan2(dy, dx) / (Math.PI * 2) + 1) % 1;
       const k = Math.floor(turn * ROUND) % ROUND;
       const own = far / (face.edge[k] as number);
@@ -227,7 +229,7 @@ export function shineBall(
       if (solid <= 0) continue;
       const inside = Math.min(0.995, own);
       const [px, py] = [(dx / radius / far) * inside, (dy / radius / far) * inside];
-      const [u, v] = [(px * 0.5 + 0.5) * SIDE - 0.5, (py * 0.5 + 0.5) * SIDE - 0.5];
+      const [u, v] = [(px * 0.5 + 0.5) * side - 0.5, (py * 0.5 + 0.5) * side - 0.5];
       const rise = Math.sqrt(1 - inside * inside);
       let heat: number;
       if (stirs > 0) {
@@ -235,7 +237,7 @@ export function shineBall(
         const away = pick(face.cell, u, v);
         const [ax, ay] = [px - CELL[0], py - CELL[1]];
         const aside = -0.5 * stirs * Math.exp(-(ax * ax + ay * ay) / (wells * wells + 0.01));
-        const [p, q] = [u + (ax * aside * SIDE) / 2, v + (ay * aside * SIDE) / 2];
+        const [p, q] = [u + (ax * aside * side) / 2, v + (ay * aside * side) / 2];
         const boil = pick(a, p, q) * (1 - by) + pick(b, p, q) * by;
         const within = smooth(wells * 1.05, wells * 0.55, away);
         const lane = Math.exp(-(((away - wells * 1.08) / (0.05 + 0.12 * wells)) ** 2));
