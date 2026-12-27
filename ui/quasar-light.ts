@@ -1,8 +1,9 @@
 import type { Aim } from "./quasar-aim.ts";
-import { engine, lit, unlit } from "./quasar-day.ts";
+import { cooled, engine, lit, unlit } from "./quasar-day.ts";
 import { BODY, DUST, LIGHT, light as starlight } from "./quasar-galaxy.ts";
 import type { Inks } from "./quasar-inks.ts";
 import { CELL, mapsOf, softOf } from "./quasar-maps.ts";
+import { PARTS } from "./quasar-over.ts";
 import type { Place } from "./quasar-place.ts";
 import { levelFor } from "./quasar-plate.ts";
 import { radioOf, sine } from "./quasar-radio.ts";
@@ -13,8 +14,12 @@ import type { Steps } from "./steps.ts";
  * between two flickers, how many are on their way in each half-light radius, and how much
  * brighter they are. */
 const ECHO = { ticks: 400, many: 0.9, much: 0.28 } as const;
-/** How many numbers a pixel's light has: three colours, and how much dust is before it. */
-export const PARTS = 4;
+
+/** How brightly the gas glows that has cooled, as a share of how it shines when it is lit. */
+const COLD = 0.36;
+
+/** How far from the heart its own light still counts, squared. */
+const HEART = 1.3;
 
 /** A grid's value between four of its places, the first of them `at`. */
 const between = (grid: Float32Array, wide: number, at: number, x: number, y: number) =>
@@ -28,7 +33,7 @@ export function lightOf(place: Place, { kinds, glow, dark }: Inks) {
   const size = width * height;
   /** What never changes: all that is too far away to move. */
   const still = new Float32Array(size * 3);
-  const { maps, sparks, stars, cold, across, hot, wide } = mapsOf(place, kinds);
+  const { maps, sparks, stars, cold, across, hot, wide, clusters, ropes } = mapsOf(place, kinds);
   const { radio, level, gatherRow } = radioOf(view, glow);
 
   function* settle(): Steps<void> {
@@ -52,10 +57,11 @@ export function lightOf(place: Place, { kinds, glow, dark }: Inks) {
     const [dust, shells] = [levelFor(galaxy.dust, unit), levelFor(galaxy.shells, unit)];
     const gas = levelFor(place.gas.get(), unit * 1.15);
     const [power, near, gone] = [engine(hour), lit(hour), unlit(hour)];
-    const cooled = 1 - 0.35 * smooth(10, 15, hour);
+    const fades = 1 - 0.35 * smooth(10, 15, hour);
     const shining = near > 0.25 && gone < 8;
+    const falls = COLD * cooled(hour);
     const echo = (tick % ECHO.ticks) / ECHO.ticks;
-    const { star, amber, ember, young, gas: teal, hot: blue, jet: blaze } = kinds;
+    const { star, amber, ember, young, gas: teal, cold: rose, hot: blue, jet: blaze } = kinds;
     const [leanC, leanS] = [Math.cos(DUST.lean), Math.sin(DUST.lean)];
     const [bodyC, bodyS] = [Math.cos(BODY.lean), Math.sin(BODY.lean)];
     const way = view.near;
@@ -98,9 +104,12 @@ export function lightOf(place: Place, { kinds, glow, dark }: Inks) {
           body = Math.max(0, body * open - 0.012);
           pale = smooth(0.05, 0.5, body);
         }
-        const lamp = power * 0.6 * Math.exp(-far / 0.12);
+        const isNear = far < HEART;
+        const lamp = isNear ? power * 0.6 * Math.exp(-far / 0.12) : 0;
         // The heart itself is so bright that it burns through.
-        const blazes = power * (0.55 * Math.exp(-far / 0.004) + 2.2 * Math.exp(-far / 0.0005));
+        const blazes = isNear
+          ? power * (0.55 * Math.exp(-far / 0.004) + 2.2 * Math.exp(-far / 0.0005))
+          : 0;
 
         // What of it comes through the dust, the white light first.
         let [t0, t1, t2] = [1, 1, 1];
@@ -130,8 +139,8 @@ export function lightOf(place: Place, { kinds, glow, dark }: Inks) {
         }
         // Gas that the engine's light has reached.
         const cover = level[x] as number;
-        let shines = 0;
-        if (shining) {
+        let [shines, glows] = [0, 0];
+        if (shining || falls > 0) {
           const p = dx * way.dx + dy * way.dy;
           const below = lens * way.aside + p * way.toward;
           if (below > lens * 0.1) {
@@ -149,10 +158,11 @@ export function lightOf(place: Place, { kinds, glow, dark }: Inks) {
                 ((data[under] as number) * (1 - fx) + (data[under + 2] as number) * fx) * fz;
               if (shines > 0.002) {
                 const delay = data[at + 1] as number;
+                glows = falls * shines * smooth(6.2, 2.2, delay) * (1 - 0.6 * cover);
                 shines *=
                   smooth(near, near - 0.6, delay) *
                   smooth(gone - 0.4, gone + 0.4, delay) *
-                  cooled *
+                  fades *
                   (1 - 0.75 * cover) *
                   (1 + ECHO.much * sine(delay * ECHO.many - echo));
               }
@@ -189,6 +199,7 @@ export function lightOf(place: Place, { kinds, glow, dark }: Inks) {
               haze * (blue[c] as number) +
               blazes * (blaze[c] as number) +
               shines * (0.3 + 0.7 * t1) * (teal[c] as number) +
+              glows * (rose[c] as number) +
               chill * (young[c] as number) +
               (radio[x * 3 + c] as number),
           );
@@ -196,5 +207,5 @@ export function lightOf(place: Place, { kinds, glow, dark }: Inks) {
       }
     }
   };
-  return { settle, maps, gather };
+  return { settle, maps, gather, clusters, ropes };
 }

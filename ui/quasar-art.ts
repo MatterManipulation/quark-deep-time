@@ -1,17 +1,20 @@
 import type { ThemePalette } from "@matter/sdk/window";
 import { pixelArt } from "@matter/ui";
 import { type Aim, aimAt } from "./quasar-aim.ts";
+import { apart } from "./quasar-day.ts";
 import { inksOf } from "./quasar-inks.ts";
-import { lightOf, PARTS } from "./quasar-light.ts";
+import { lifeOf } from "./quasar-life.ts";
+import { lightOf } from "./quasar-light.ts";
+import { overOf, PARTS } from "./quasar-over.ts";
 import { placeOf } from "./quasar-place.ts";
 import type { Scene } from "./SceneStage.tsx";
 import type { Steps } from "./steps.ts";
 
 const { threshold } = pixelArt;
 
-/** The light of the next picture is gathered over this many ticks, 6 seconds, while the last
- * one is painted. */
-const ROUND = 48;
+/** The light of the next picture is gathered over this many ticks, 8 seconds, while the last
+ * one is painted. What moves sooner than that is laid over it. */
+const ROUND = 64;
 /** The clock has jumped when the hour, or the tick, is this far from the last picture's. */
 const LEAP = { hours: 0.02, ticks: ROUND * 2 } as const;
 /** How wide a tile of the dither is, in pixels. */
@@ -21,10 +24,11 @@ const TILE = 8;
 const MAKES = { first: 7, later: 4 } as const;
 /** How many rows of the first picture are gathered at a time. */
 const ROWS = 4;
-/** The nearest stars twinkle in turns, one of so many at a tick. */
-const TURNS = 4;
 
-const share = (whole: number, part: number) => Math.floor((whole * part) / ROUND);
+/** Where one of `parts` begins. */
+const share = (whole: number, part: number, parts: number) => Math.floor((whole * part) / parts);
+/** A change of light too small to see. */
+const UNSEEN = 0.004;
 
 /** A galaxy wakes. Gas falls to its heart overnight, the engine there lights up, and two
  * jets blow lobes larger than the galaxy into the gas of its cluster; by evening it is
@@ -39,7 +43,9 @@ export function createQuasar(
 ): Scene {
   const place = placeOf(width, height, small);
   const inks = inksOf(palette, small);
-  const { settle, maps, gather } = lightOf(place, inks);
+  const { settle, maps, gather, ...lit } = lightOf(place, inks);
+  const over = overOf(width, height, inks.dark);
+  const life = lifeOf(place, inks, over, lit);
   const size = width * height;
   const data = new Uint8ClampedArray(size * 4);
   const words = new Uint32Array(data.buffer);
@@ -53,26 +59,45 @@ export function createQuasar(
     Math.floor(k / TILE),
   ]).sort((a, b) => threshold(...a) - threshold(...b));
 
-  /** Paints a pixel, `by` times as bright as it is. */
-  const put = (i: number, dither: number, by = 1) => {
+  const { base, extra } = over;
+  /** Paints a pixel, with what lives in it. */
+  const put = (i: number, dither: number) => {
     const o = i * PARTS;
-    const [r, g, b] = [shown[o] as number, shown[o + 1] as number, shown[o + 2] as number];
-    words[i] = inks.ink(r * by, g * by, b * by, shown[o + 3] as number, dither);
+    const r = Math.max(0, (base[o] as number) + (extra[o] as number));
+    const g = Math.max(0, (base[o + 1] as number) + (extra[o + 1] as number));
+    const b = Math.max(0, (base[o + 2] as number) + (extra[o + 2] as number));
+    const dust = Math.min(1, (base[o + 3] as number) + (extra[o + 3] as number));
+    words[i] = inks.ink(r, g, b, dust, dither);
   };
+  const paint = (i: number) => put(i, threshold(i % width, Math.floor(i / width)));
+  /** Brings a pixel's light nearer to the next picture's, and says whether it had changed. */
+  const near = (at: number, by: number) => {
+    const o = at * PARTS;
+    const r = (shown[o] as number) - (base[o] as number);
+    const g = (shown[o + 1] as number) - (base[o + 1] as number);
+    const b = (shown[o + 2] as number) - (base[o + 2] as number);
+    const dust = (shown[o + 3] as number) - (base[o + 3] as number);
+    if (Math.abs(r) + Math.abs(g) + Math.abs(b) + Math.abs(dust) < UNSEEN) return false;
+    base[o] = (base[o] as number) + r * by;
+    base[o + 1] = (base[o + 1] as number) + g * by;
+    base[o + 2] = (base[o + 2] as number) + b * by;
+    base[o + 3] = (base[o + 3] as number) + dust * by;
+    return true;
+  };
+  /** Brings the picture that is seen nearer to the next, in steps so small that no mesh of
+   * the two shows: halfway in the first half of a round, and all the way in the second. */
   const melt = (part: number) => {
-    const places = order.slice(share(order.length, part), share(order.length, part + 1));
+    const half = ROUND / 2;
+    const by = part < half ? 0.5 : 1;
+    const from = part % half;
+    const places = order.slice(share(TILE * TILE, from, half), share(TILE * TILE, from + 1, half));
     for (const [left, top] of places) {
       const dither = threshold(left, top);
       for (let y = top; y < height; y += TILE)
-        for (let x = left; x < width; x += TILE) put(y * width + x, dither);
-    }
-  };
-  const twinkle = (tick: number) => {
-    const { twinkles } = place.sky.get();
-    for (let k = tick % TURNS; k < twinkles.length; k += TURNS) {
-      const { at, x, y, beat } = twinkles[k] as (typeof twinkles)[number];
-      const swing = Math.sin((tick % 100_003) * (0.05 + 0.12 * beat) + beat * 60);
-      put(at, threshold(x, y), 0.86 + 0.2 * swing);
+        for (let x = left; x < width; x += TILE) {
+          const at = y * width + x;
+          if (near(at, by)) put(at, dither);
+        }
     }
   };
   /** One part of a round: a map of what isn't gathered by rows, or some rows. */
@@ -106,6 +131,12 @@ export function createQuasar(
       yield;
     }
     show();
+    base.set(shown);
+    life.forget();
+    life.rouse(tick, ROUND, now);
+    life.light(tick, now);
+    over.settle();
+    yield;
     for (let y = 0; y < height; y++) {
       if (y % 16 === 0) yield;
       for (let x = 0; x < width; x++) put(y * width + x, threshold(x, y));
@@ -136,7 +167,7 @@ export function createQuasar(
     },
     draw(tick, still = false) {
       const hour = hourAt(tick);
-      const isHour = aim !== undefined && Math.abs(hour - aim.hour) < LEAP.hours;
+      const isHour = aim !== undefined && apart(hour, aim.hour) < LEAP.hours;
       if (still && held && isHour) return false;
       if (!aim || still || held || !isHour || Math.abs(tick - aim.tick) > LEAP.ticks) {
         // With motion reduced only the hour counts: all holds as it is at tick 0.
@@ -148,12 +179,14 @@ export function createQuasar(
       const until = performance.now() + MAKES.later;
       while (performance.now() < until && !later.next().done);
       melt(done);
-      twinkle(tick);
+      life.light(tick, aim);
+      over.settle(paint);
       gatherPart(done, aim);
       done++;
       if (done === ROUND) {
         show();
         [aim, done] = [aimAt(place, tick, hour), 0];
+        life.rouse(tick, ROUND, aim);
       }
       return true;
     },

@@ -79,6 +79,7 @@ export function inksOf(palette: ThemePalette, small: boolean) {
     nest: dark ? rosy(of(mix(red, pale, 0.12))) : of(mix(red, pale, 0.3)),
     young: of(mix(blue, pale, dark ? 0.66 : 0.85)),
     gas: of(mix(teal, pale, dark ? 0.9 : 0.96)),
+    cold: of(mix(red, pale, 0.3)),
     hot: of(mix(blue, violet, 0.25)),
     jet: of(mix(blue, pale, dark ? 0.68 : 0.8)),
     white: of(pale),
@@ -159,15 +160,28 @@ export function inksOf(palette: ThemePalette, small: boolean) {
     const white = whites[level] as number;
     const share = (level / LEVELS) * calm;
     const veil = Math.min(1, ((dust * 12 + dither) | 0) / 12) * sooty;
-    const channel = (value: number, c: 0 | 1 | 2) => {
-      const color = powers[(value * by) | 0] as number;
-      const lit = color + (top[c] - color) * white;
-      const seen = ground[c] + (lit - ground[c]) * share;
-      return (seen + (soot[c] - seen) * veil + 0.5) | 0;
-    };
-    return pack([channel(r, 0), channel(g, 1), channel(b, 2)]);
+    const [red, green, blue] = [r * by, g * by, b * by];
+    return (
+      black +
+      units[0] * channel(powers[red | 0] as number, 0, white, share, veil) +
+      units[1] * channel(powers[green | 0] as number, 1, white, share, veil) +
+      units[2] * channel(powers[blue | 0] as number, 2, white, share, veil)
+    );
+  };
+  const channel = (color: number, c: 0 | 1 | 2, white: number, share: number, veil: number) => {
+    const lit = color + (top[c] - color) * white;
+    const seen = ground[c] + (lit - ground[c]) * share;
+    return (seen + (soot[c] - seen) * veil + 0.5) | 0;
   };
   const bare = pack(ground);
+  // Tens of thousands of pixels are painted a second, so one makes no list to be packed: this
+  // is what a step of each colour is worth in a packed one.
+  const black = pack([0, 0, 0]);
+  const units = [
+    pack([1, 0, 0]) - black,
+    pack([0, 1, 0]) - black,
+    pack([0, 0, 1]) - black,
+  ] as const;
   return { kinds, glow, ink, dark };
 }
 export type Inks = ReturnType<typeof inksOf>;

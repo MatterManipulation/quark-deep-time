@@ -1,15 +1,16 @@
 import type { Aim } from "./quasar-aim.ts";
-import { birthsOf, lights } from "./quasar-births.ts";
+import { birthsOf, bornAt, lights } from "./quasar-births.ts";
 import { born, glowing, jets, ripples, spread, tail } from "./quasar-day.ts";
-import { DUST, type Point } from "./quasar-galaxy.ts";
+import { DUST } from "./quasar-galaxy.ts";
 import type { Color, Inks } from "./quasar-inks.ts";
 import { lightJet } from "./quasar-jets.ts";
 import { SHOCK } from "./quasar-lobes-table.ts";
 import type { Place } from "./quasar-place.ts";
 import { levelFor } from "./quasar-plate.ts";
+import { ropeOf } from "./quasar-rope.ts";
 import { lay, MEMBERS } from "./quasar-sky.ts";
 import { lightStream, shows } from "./quasar-stream.ts";
-import type { Eye } from "./quasar-view.ts";
+import { type Eye, seenAt } from "./quasar-view.ts";
 import { layered, smooth } from "./scene-noise.ts";
 
 /** How wide a cell of the hot gas's coarse grid is, in pixels. */
@@ -32,6 +33,9 @@ export function mapsOf(place: Place, kinds: Inks["kinds"]) {
   const { view } = place;
   const { width, height, lens } = view;
   const sparks = new Float32Array(width * height * 3);
+  /** Where the torn galaxy's brightest clusters are, and what each jet has lit. */
+  const clusters: { x: number; y: number; which: number }[] = [];
+  const ropes = [ropeOf(width * height), ropeOf(width * height)] as const;
   const [across, down] = [Math.ceil(width / SOFT) + 2, Math.ceil(height / SOFT) + 2];
   const [stars, cold] = [new Float32Array(across * down), new Float32Array(across * down)];
   const [wide, high] = [Math.ceil(width / CELL) + 2, Math.ceil(height / CELL) + 2];
@@ -56,65 +60,38 @@ export function mapsOf(place: Place, kinds: Inks["kinds"]) {
     add(at + width, much * (1 - fx) * fy, color);
     add(at + width + 1, much * fx * fy, color);
   };
-  const seenAt = ({ cx, cy, away }: Eye, { x, y, z }: Omit<Point, "bright">) => {
-    const scale = lens / Math.max(away * 0.1, away - z);
-    return [cx + x * scale, cy + y * scale, scale] as const;
-  };
-
   /** The other galaxies of the cluster, which stand behind. */
   const members = ({ eye }: Aim) => {
     sparks.fill(0);
     for (const one of MEMBERS) {
-      const [x, y, scale] = seenAt(eye, { ...one, z: -one.z });
+      const [x, y, scale] = seenAt(view, eye, { ...one, z: -one.z });
       lay(view, { x, y, r: one.r * scale }, one, (at, star, young) => {
         add(at, star, kinds.star);
         if (young > 0) add(at, young, kinds.young);
       });
     }
   };
-  /** The balls of stars round the galaxy, and what is born in its dust and by its lobe. */
+  /** The balls of stars round the galaxy, and what is born by its lobe. */
   const swarm = ({ hour, eye }: Aim) => {
-    const { swarm: old, young, nests } = place.galaxy.get();
     // Far away, many share a pixel.
     const near = Math.min(1, (eye.unit / 130) ** 0.8);
-    for (const one of old) {
-      const [x, y] = seenAt(eye, one);
+    for (const one of place.galaxy.get().swarm) {
+      const [x, y] = seenAt(view, eye, one);
       drop(x, y, near * one.bright, kinds.star);
-    }
-    for (const one of young) {
-      const [x, y] = seenAt(eye, one);
-      drop(x, y, near * one.bright, kinds.young);
-    }
-    for (const one of nests) {
-      const [x, y, scale] = seenAt(eye, one);
-      const own = Math.max(0.7, one.wide * scale);
-      const much = one.bright * Math.min(1, (one.wide * scale) ** 0.7);
-      const reach = Math.ceil(own * 2);
-      for (let j = Math.floor(y) - reach; j <= y + reach; j++)
-        for (let i = Math.floor(x) - reach; i <= x + reach; i++) {
-          if (i < 0 || j < 0 || i >= width || j >= height) continue;
-          const far = ((i + 0.5 - x) ** 2 + (j + 0.5 - y) ** 2) / (own * own);
-          // Its gas is torn by the stars in it.
-          const torn = 0.35 + 1.3 * layered(i / own + one.x * 9, j / own + 40, 256, 2, 151);
-          if (far < 4) add(j * width + i, much * torn * Math.exp(-far * 1.4), kinds.nest);
-        }
     }
     const share = born(hour);
     if (share <= 0) return;
-    const { near: way } = view;
     const few = Math.min(1, eye.unit / 21) ** 1.5;
     for (const birth of births) {
       const much = lights(birth, share) * few;
       if (much <= 0) continue;
-      const [a, b] = [birth.along * way.reach, birth.aside * way.reach];
-      const x = a * way.dx * way.aside - b * way.dy;
-      const y = a * way.dy * way.aside + b * way.dx;
-      const [px, py] = seenAt(eye, { x, y, z: a * way.toward });
-      drop(px, py, much, kinds.young);
+      const [x, y] = seenAt(view, eye, bornAt(view.near, birth));
+      drop(x, y, much, kinds.young);
     }
   };
   const strew = ({ hour, eye }: Aim) => {
     for (const list of [stars, cold]) list.fill(0);
+    clusters.length = 0;
     if (shows(hour) > 0)
       lightStream(
         view,
@@ -124,7 +101,10 @@ export function mapsOf(place: Place, kinds: Inks["kinds"]) {
         { wide: across, cell: softOf(eye) },
         stars,
         cold,
-        (x, y, much) => drop(x, y, much, kinds.star),
+        (x, y, much, which) => {
+          drop(x, y, much, kinds.star);
+          clusters.push({ x, y, which });
+        },
       );
   };
   const beam = (side: 0 | 1, { tick, hour, eye, lobes }: Aim) => {
@@ -143,6 +123,8 @@ export function mapsOf(place: Place, kinds: Inks["kinds"]) {
       return level.data[(j * level.wide + i) * 3] as number;
     };
     const { way, mirror, between, front, base } = lobes[side];
+    const rope = ropes[side];
+    rope.clear();
     lightJet(
       view,
       eye,
@@ -159,7 +141,9 @@ export function mapsOf(place: Place, kinds: Inks["kinds"]) {
       // The far one is behind the dust, and the near one starts there.
       (at, much, far) => {
         const hidden = side === 1 ? 1 : smooth(0.32, 0.12, far);
-        add(at, hidden > 0 ? much * (1 - hidden * (1 - through(at))) : much, kinds.jet);
+        const seen = hidden > 0 ? much * (1 - hidden * (1 - through(at))) : much;
+        add(at, seen, kinds.jet);
+        rope.put(at, seen, far);
       },
     );
   };
@@ -223,5 +207,5 @@ export function mapsOf(place: Place, kinds: Inks["kinds"]) {
     (aim: Aim) => beam(0, aim),
     ...Array.from({ length: PRESSES }, (_, part) => (aim: Aim) => press(part, aim)),
   ];
-  return { maps, sparks, stars, cold, across, hot, wide };
+  return { maps, sparks, stars, cold, across, hot, wide, clusters, ropes };
 }

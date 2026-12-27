@@ -15,15 +15,28 @@ export interface Galaxy {
   shells: Plate;
   /** Balls of old stars that swarm round it, and what is born along the dust. */
   swarm: Point[];
-  young: Point[];
+  young: Circling[];
   /** Clouds of gas that the newborn stars light, each with its size. */
-  nests: (Point & { wide: number })[];
+  nests: (Circling & { wide: number })[];
+  /** Small dark clouds that stand out of the dust. */
+  flecks: (Circling & { wide: number })[];
 }
 /** A point of light: aside, down and toward us from the heart, and how bright. */
 export interface Point {
   x: number;
   y: number;
   z: number;
+  bright: number;
+}
+
+/** What goes round the heart with the dust: on which of its rings, where round it, how much
+ * farther out, and how far off its plane, aside and down. */
+export interface Circling {
+  ring: number;
+  round: number;
+  out: number;
+  dx: number;
+  dy: number;
   bright: number;
 }
 
@@ -211,14 +224,21 @@ function* shellsOf(): Steps<Plate> {
   return yield* plateOf(plate, side, side, { parts: 1, fine: SHELLS.fine });
 }
 
-/** Where a place on one of the dust's rings is: so far round, and so much farther out. */
-function onRing(ring: number, round: number, out: number) {
+/** How many ticks the outermost of the dust's rings takes to go round, 50 minutes. What is
+ * nearer the heart goes round sooner: all of it is about as fast. */
+const ROUND = 24_000;
+const PERIODS = RINGS.map(({ r }) => Math.round((ROUND * r) / 1.86));
+
+/** Where what goes round with the dust is at a tick. */
+export function circled({ ring, round, out, dx, dy }: Circling, tick: number) {
   const { r, turn, tilt } = RINGS[ring] as (typeof RINGS)[number];
-  const [a, b] = [r * out * Math.cos(round), r * out * Math.sin(round)];
+  const every = PERIODS[ring] as number;
+  const now = round + ((tick % every) / every) * Math.PI * 2;
+  const [a, b] = [r * out * Math.cos(now), r * out * Math.sin(now)];
   const over = b * Math.cos(tilt);
   return {
-    x: LIES.x + a * Math.cos(turn) - over * Math.sin(turn),
-    y: LIES.y + a * Math.sin(turn) + over * Math.cos(turn),
+    x: LIES.x + a * Math.cos(turn) - over * Math.sin(turn) + dx,
+    y: LIES.y + a * Math.sin(turn) + over * Math.cos(turn) + dy,
     z: b * Math.sin(tilt),
   };
 }
@@ -235,7 +255,7 @@ export function* galaxyOf(): Steps<Galaxy> {
     const at = { x: far * flat * Math.cos(turn), y: far * flat * Math.sin(turn), z: far * up };
     return { ...at, bright: Math.min(1.1, 0.13 * (1 - 0.999 * next()) ** -0.42) };
   });
-  const young: Point[] = [];
+  const young: Circling[] = [];
   const nests: Galaxy["nests"] = [];
   // Newborn stars stand in families, most of them along the disc's outer rings.
   for (let k = 0; k < 64; k++) {
@@ -243,23 +263,33 @@ export function* galaxyOf(): Steps<Galaxy> {
     const [round, out] = [next() * Math.PI * 2, 0.96 + 0.2 * next()];
     const rich = 0.2 + next() ** 2;
     const wide = 0.02 + 0.05 * next();
-    const heart = onRing(ring, round, out);
     // The gas they light is torn into small clouds of every size.
     for (let n = hash(k, 7) < 0.6 ? 2 + Math.round(9 * rich) : 0; n > 0; n--) {
       const apart = 0.05 * (0.3 + rich);
       nests.push({
-        x: heart.x + apart * bell(),
-        y: heart.y + apart * 0.5 * bell(),
-        z: heart.z,
+        ring,
+        round,
+        out,
+        dx: apart * bell(),
+        dy: apart * 0.5 * bell(),
         bright: 0.25 + 0.6 * next(),
         wide: 0.003 + 0.012 * next() ** 3,
       });
     }
     for (let n = Math.round(16 * rich); n > 0; n--) {
-      const trail = onRing(ring, round + 0.12 * bell(), out + wide * bell());
-      const at = { x: trail.x, y: trail.y + wide * 0.4 * bell(), z: trail.z };
-      young.push({ ...at, bright: 0.16 + 1.1 * next() ** 7 });
+      const at = { round: round + 0.12 * bell(), out: out + wide * bell() };
+      const dy = wide * 0.4 * bell();
+      young.push({ ring, ...at, dx: 0, dy, bright: 0.16 + 1.1 * next() ** 7 });
     }
   }
-  return { dust, shells, swarm, young, nests };
+  const flecks = Array.from({ length: 120 }, () => ({
+    ring: 3 + Math.floor(5 * next()),
+    round: next() * Math.PI * 2,
+    out: 0.9 + 0.24 * next(),
+    dx: 0.03 * bell(),
+    dy: 0.05 * bell(),
+    bright: 0.3 + 0.5 * next(),
+    wide: 0.007 + 0.013 * next() ** 2,
+  }));
+  return { dust, shells, swarm, young, nests, flecks };
 }

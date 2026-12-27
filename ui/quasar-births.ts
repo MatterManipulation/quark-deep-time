@@ -1,4 +1,5 @@
 import { pixelArt } from "@matter/ui";
+import type { Way } from "./quasar-view.ts";
 import { noise, smooth } from "./scene-noise.ts";
 
 const { seeded } = pixelArt;
@@ -52,6 +53,12 @@ export function birthsOf(): Birth[] {
     }
   }
   return births;
+}
+
+/** Where one of them is, once the lobe that made it lies along `way`. */
+export function bornAt({ dx, dy, aside: across, toward, reach }: Way, { along, aside }: Birth) {
+  const [a, b] = [along * reach, aside * reach];
+  return { x: a * dx * across - b * dy, y: a * dy * across + b * dx, z: a * toward };
 }
 
 /** How bright one of them is when so many are born. */

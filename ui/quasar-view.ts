@@ -74,6 +74,16 @@ export function viewOf(width: number, height: number, small: boolean): View {
   };
 }
 
+/** Where on the stage a place out there is seen, and how many pixels a length of 1 is there. */
+export function seenAt(
+  { lens }: View,
+  { cx, cy, away }: Eye,
+  { x, y, z }: { x: number; y: number; z: number },
+): [x: number, y: number, scale: number] {
+  const scale = lens / Math.max(away * 0.1, away - z);
+  return [cx + x * scale, cy + y * scale, scale];
+}
+
 export function eyeAt({ width, height, small, lens }: View, hour: number): Eye {
   const many = DAY.length;
   let k = DAY.findIndex(([at]) => at > hour) - 1;

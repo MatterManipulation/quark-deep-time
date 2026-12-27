@@ -6,6 +6,8 @@ import { smooth } from "./scene-noise.ts";
 const DAY = 24;
 /** Hours since `from`, 0 to 24, whichever side of midnight. */
 export const since = (hour: number, from: number) => (hour - from + DAY) % DAY;
+/** How many hours lie between two, the shorter way round. */
+export const apart = (a: number, b: number) => Math.min(since(a, b), since(b, a));
 /** 0 before `from`, 1 after `to`, by the way round from `start`: for what crosses midnight. */
 const rise = (hour: number, start: number, from: number, to: number) =>
   smooth(since(from, start), since(to, start), since(hour, start));
@@ -41,6 +43,11 @@ export const old = (hour: number) => (hour < 5 ? 1 : smooth(16.8, 21.5, hour));
 
 /** How far the lobes' old gas has spread since the engine stopped, 0 to 1. */
 export const spread = (hour: number) => (hour < 5 ? 1 : smooth(18.5, 24, hour));
+
+/** How much of that gas has cooled and falls back to the galaxy with a dim red glow of its
+ * own, once nothing heats it any more, until the engine wakes again. */
+export const cooled = (hour: number) =>
+  hour < 12 ? 1 - smooth(3, 5.6, hour) : smooth(18.6, 21.8, hour);
 
 /** How many of the stars along the near lobe have been born, 0 to 1. The blue ones die young. */
 export const born = (hour: number) =>

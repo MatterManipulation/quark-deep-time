@@ -3,7 +3,7 @@ import type { View } from "./quasar-view.ts";
 import { noise, smooth } from "./scene-noise.ts";
 import type { Steps } from "./steps.ts";
 
-const { hash, seeded } = pixelArt;
+const { seeded } = pixelArt;
 
 /** What is so far away that it never moves, wherever the eye goes: the galaxies far behind
  * the cluster, and stars of its own that are adrift before them. */
@@ -12,12 +12,20 @@ export interface Sky {
   star: Float32Array;
   young: Float32Array;
   white: Float32Array;
-  /** The stars bright enough to twinkle. */
-  twinkles: { at: number; x: number; y: number; beat: number }[];
+  /** All its stars and its galaxies, for what lives in them. */
+  stars: Lamp[];
+  isles: (Lamp & { r: number })[];
+}
+/** A light in the sky: its pixel, how bright it is and whose light it has. */
+export interface Lamp {
+  x: number;
+  y: number;
+  bright: number;
+  kind: "star" | "young" | "white";
 }
 
 /** The rows at the top that nothing bright stands in: the window's buttons are there. */
-const QUIET = 16;
+export const QUIET = 16;
 
 export interface Island {
   /** The radius that holds half its light, how flat it looks and how it leans. */
@@ -97,6 +105,7 @@ function* scatter(view: View, sky: Sky): Steps<void> {
     if (keep > 0.3 + 0.7 * crowd) continue;
     const r = 0.55 + 0.5 * size + 2.3 * size ** 9;
     const one = { r, flat, lean, young: young > 0.52, bright: 0.12 + 0.75 * next() ** 2.4, seed };
+    sky.isles.push({ x, y, r, bright: one.bright, kind: one.young ? "young" : "star" });
     lay(view, { x, y, r }, one, (at, star, blue) => {
       sky.star[at] = (sky.star[at] as number) + star;
       sky.young[at] = (sky.young[at] as number) + blue;
@@ -112,7 +121,9 @@ function strew({ width, height }: View, sky: Sky) {
     const [size, warm] = [next(), next()];
     if (y < QUIET && size > 0.6) continue;
     const bright = Math.min(2.1, 0.05 * (1 - 0.9995 * size) ** -0.62);
-    const list = warm < 0.42 ? sky.star : warm < 0.68 ? sky.young : sky.white;
+    const kind = warm < 0.42 ? "star" : warm < 0.68 ? "young" : "white";
+    const list = sky[kind];
+    sky.stars.push({ x: x + 0.5, y: y + 0.5, bright, kind });
     const put = (dx: number, dy: number, by: number) => {
       const [i, j] = [x + dx, y + dy];
       if (i < 0 || j < 0 || i >= width || j >= height) return;
@@ -120,7 +131,6 @@ function strew({ width, height }: View, sky: Sky) {
     };
     put(0, 0, bright);
     if (bright < 0.75) continue;
-    sky.twinkles.push({ at: y * width + x, x, y, beat: hash(x, y) });
     // A telescope's mirror gives the brightest a small cross.
     const long = bright > 1.9 ? 4 : bright > 1.3 ? 2 : 1;
     for (let k = 1; k <= long; k++)
@@ -136,7 +146,7 @@ function strew({ width, height }: View, sky: Sky) {
 
 export function* skyOf(view: View): Steps<Sky> {
   const make = () => new Float32Array(view.width * view.height);
-  const sky: Sky = { star: make(), young: make(), white: make(), twinkles: [] };
+  const sky: Sky = { star: make(), young: make(), white: make(), stars: [], isles: [] };
   yield* scatter(view, sky);
   strew(view, sky);
   return sky;

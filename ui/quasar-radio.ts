@@ -9,8 +9,8 @@ import { smooth } from "./scene-noise.ts";
 /** How many ticks the lobes take to sway once, and how far, in pixels. */
 const SWAY = { ticks: 1500, far: 1.3 } as const;
 /** The lobes' gas runs on: how many ticks a brighter stretch takes to reach where the one
- * before it was, and how much brighter it is. */
-const RUNS = { ticks: 520, much: 0.26 } as const;
+ * before it was, and how much brighter it is; old gas, which is dim, swings by more. */
+const RUNS = { ticks: 800, much: 0.28, aged: 0.26 } as const;
 /** How many places of a lobe's fine grid its length is. */
 const PLACES = FINE.wide / (GRID.wide * GRID.step);
 
@@ -19,6 +19,13 @@ const TURN = 1024;
 const SINE = Float32Array.from({ length: TURN }, (_, k) => Math.sin((k / TURN) * Math.PI * 2));
 export const sine = (turns: number) =>
   SINE[((turns - Math.floor(turns)) * TURN) & (TURN - 1)] as number;
+
+/** The same for what comes and goes unevenly, -1 to 1. */
+const GUST = Float32Array.from({ length: TURN }, (_, k) => {
+  const at = (k / TURN) * Math.PI * 2;
+  return 0.82 * Math.sin(at) + 0.18 * Math.sin(2 * at + 1.9);
+});
+const gust = (turns: number) => GUST[((turns - Math.floor(turns)) * TURN) & (TURN - 1)] as number;
 
 /** The lobes' light, as a radio telescope sees it, a row of pixels at a time, in the colours
  * of `glow`. */
@@ -36,6 +43,7 @@ export function radioOf({ width, lens }: View, glow: Float32Array) {
     const run = (tick % RUNS.ticks) / RUNS.ticks;
     const [aged, power] = [old(hour), glowing(hour) * (1 - 0.35 * old(hour))];
     if (power <= 0) return;
+    const runs = RUNS.much + RUNS.aged * aged;
     const dy = y + 0.5 - cy;
     for (const { way, mirror, between, front, base } of lobes) {
       const [{ light: l }, { light: m }, by] = between;
@@ -85,7 +93,7 @@ export function radioOf({ width, lens }: View, glow: Float32Array) {
         const own = lag[at] as number;
         // What has come close to us we look through.
         const near = smooth(0.12, 0.45, (lens * way.aside) / below);
-        const much = Math.min(1, power * near * now * (1 + RUNS.much * sine(own - run)));
+        const much = Math.min(1, power * near * now * (1 + runs * gust(own - run)));
         // Its youngest gas is at the front, and the oldest has streamed back to the galaxy.
         const young = smooth(0.42, 1.02, gx / PLACES + GRID.from + 0.5 * (own - gx * 0.0035 - 1.2));
         const step =

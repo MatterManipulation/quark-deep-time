@@ -122,7 +122,7 @@ export function lightStream(
   { wide, cell }: { wide: number; cell: number },
   star: Float32Array,
   cold: Float32Array,
-  spark: (x: number, y: number, much: number) => void,
+  spark: (x: number, y: number, much: number, which: number) => void,
 ) {
   const age = since(hour, FALLS.from);
   const high = star.length / wide;
@@ -142,7 +142,7 @@ export function lightStream(
     if (near < away * 0.15) continue;
     const scale = lens / near;
     const [x, y] = [cx + at(0) * scale, cy + at(1) * scale];
-    if (k % 19 === 0) spark(x, y, glints * (0.06 + 0.5 * (((k * 7) % 113) / 113) ** 6));
+    if (k % 19 === 0) spark(x, y, glints * (0.06 + 0.5 * (((k * 7) % 113) / 113) ** 6), k);
     const [px, py] = [x / cell - 1, y / cell - 1];
     const [i, j] = [Math.floor(px), Math.floor(py)];
     if (i < 0 || j < 0 || i >= wide - 3 || j >= high - 3) continue;
