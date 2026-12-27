@@ -16,7 +16,7 @@
   <img src=".github/readme/galactic-year.png" alt="The Milky Way from above in pixel art: a gold bar at its centre, blue spiral arms dotted with pink nebulae, and the Sun marked on an inner arm">
 </p>
 
-Nine moving skies for Matter's background, each with ages of the universe run through in one day: a galaxy turns, stars are born and burst, worlds gather from dust, an island rises from the sea and wears away.
+Nine moving skies for Matter's background, each with ages of the universe run through in one day: a galaxy turns, stars are born and burst, worlds gather from dust, an island rises from the sea and wears away. Something always stirs in them, quietly: a star that glows and fades, gas that drifts, and now and then a flare for whoever happens to be looking.
 
 ## Choose a sky
 
@@ -100,7 +100,7 @@ A volcano breaks the sea in the small hours. It is green by the morning, wears d
 
 Distances, time and framing are compressed where needed to make these changes visible on a screen.
 
-The other seven are worked out from what has been seen or simulated, and say where they go further. Sizes and distances are drawn together, and slow things are sped up.
+The other seven are worked out from what has been seen or simulated, and say where they go further. Sizes and distances are drawn together, and slow things are sped up. Stars don't twinkle in space; here they glow a little now and then all the same.
 
 **Cosmic web.**
 
