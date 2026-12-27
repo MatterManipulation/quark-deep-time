@@ -2,6 +2,9 @@
  * draw clouds out into silk. */
 import { pixelArt } from "@matter/ui";
 
+/** Work that stops for breath every millisecond or so, so that it can be spread out. */
+export type Steps<T> = Generator<void, T>;
+
 /** Which way the ground slopes at each corner of a grid of cells, and how those are dealt out. */
 const SLOPES = (() => {
   const next = pixelArt.seeded(0x6e35);
@@ -95,23 +98,25 @@ export function strands(x: number, y: number, octaves: number, seed: number): nu
 
 /** Slow fields worked out together every few pixels of a stage, and straight between. What
  * they are at a place is good until the next is asked for. */
-export function coarse(
+export function* coarse(
   width: number,
   height: number,
   step: number,
   fields: number,
   make: (x: number, y: number, into: Float32Array) => void,
-): (x: number, y: number) => Float32Array {
+): Steps<(x: number, y: number) => Float32Array> {
   const wide = Math.ceil(width / step) + 2;
   const high = Math.ceil(height / step) + 2;
   const row = wide * fields;
   const values = new Float32Array(row * high);
   const at = new Float32Array(fields);
-  for (let y = 0, i = 0; y < high; y++)
+  for (let y = 0, i = 0; y < high; y++) {
     for (let x = 0; x < wide; x++, i += fields) {
       make(x * step, y * step, at);
       values.set(at, i);
     }
+    yield;
+  }
   return (x, y) => {
     const cx = Math.floor(x / step);
     const cy = Math.floor(y / step);

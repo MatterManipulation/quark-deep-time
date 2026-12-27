@@ -2,6 +2,7 @@
  * sets glowing, and into the dust that stops it, which burns where it does. */
 
 import type { Dust, Form, Newborn } from "./nursery-form.ts";
+import type { Steps } from "./nursery-gas.ts";
 import { smooth } from "./scene-noise.ts";
 
 export type Color = readonly [r: number, g: number, b: number];
@@ -24,7 +25,8 @@ export interface Beam {
   got: Uint16Array;
 }
 export const UNIT = 8192;
-/** How many rows of a beam are worked out at a time. */
+/** How many rows of light are worked out at a time. An even number, as a rough beam has only
+ * every other row. */
 const ROWS = 12;
 /** How much of what lies behind it mist hides. */
 export const VEILS = 0.6;
@@ -58,7 +60,7 @@ const fill = (got: Uint16Array, width: number, height: number) => {
     }
 };
 
-export function makeStarlight(form: Form, width: number, height: number) {
+export function* makeStarlight(form: Form, width: number, height: number) {
   const { unit, dust, far, near } = form;
   // Light is let through at half the size.
   const wide = Math.ceil(width / 2);
@@ -68,9 +70,11 @@ export function makeStarlight(form: Form, width: number, height: number) {
     Math.min(height - 1, Math.floor(i / wide) * 2) * width + Math.min(width - 1, (i % wide) * 2);
   const halved = (make: (i: number) => number) =>
     Float32Array.from({ length: wide * high }, (_, i) => make(pixel(i)));
-  const passes = dust.map(({ dense, away }) =>
-    halved((i) => Math.exp((-(dense[i] as number) * (0.34 + 0.5 * away)) / unit)),
-  );
+  const passes: Float32Array[] = [];
+  for (const { dense, away } of dust) {
+    passes.push(halved((i) => Math.exp((-(dense[i] as number) * (0.34 + 0.5 * away)) / unit)));
+    yield;
+  }
   // The open gas is shaded by the dust that stands in the midst of it.
   const open = new Float32Array(wide * high).fill(1);
   dust.forEach(({ away }, s) => {
@@ -79,14 +83,19 @@ export function makeStarlight(form: Form, width: number, height: number) {
     for (let i = 0; i < open.length; i++)
       open[i] = (open[i] as number) * (pass[i] as number) ** 0.35;
   });
+  yield;
 
   /** From behind it all, the farthest dust cuts the light into shafts. */
-  const shafts = open.map((past, i) => {
+  const shafts = new Float32Array(wide * high);
+  for (let i = 0; i < shafts.length; i++) {
+    if (i % (wide * ROWS) === 0) yield;
     const at = pixel(i);
     const gas =
       Math.max(0, (near.body[at] as number) - 0.3) * 0.12 + (near.edge[at] as number) * 0.1;
-    return past * ((passes[0] as Float32Array)[i] as number) * Math.exp(-gas / unit);
-  });
+    shafts[i] =
+      (open[i] as number) * ((passes[0] as Float32Array)[i] as number) * Math.exp(-gas / unit);
+  }
+  yield;
 
   /** How much of a star's light gets to each place, in one sweep outward: each has it
    * from the two a step nearer the star. */
@@ -113,7 +122,11 @@ export function makeStarlight(form: Form, width: number, height: number) {
     return got;
   };
   /** How high each sheet's dust stands, at half the size. */
-  const heights = dust.map(({ rise }) => halved((i) => rise[i] as number));
+  const heights: Float32Array[] = [];
+  for (const { rise } of dust) {
+    heights.push(halved((i) => rise[i] as number));
+    yield;
+  }
   /** Where a sheet's own billows leave it in a star's light, 0–1, in a sweep like the last:
    * each place hands on how steeply the light has to come down to clear all before it. */
   const relief = (tall: Float32Array, sx: number, sy: number, reach: number, above: number) => {
@@ -153,7 +166,7 @@ export function makeStarlight(form: Form, width: number, height: number) {
 
   /** Everything one star lights, worked out a part at a time. A `rough` one is worked out at
    * half the size, in a quarter of the time, and is a little soft. */
-  function* beam(star: number, wakes: Wakes, rough: boolean): Generator<void, Beam> {
+  function* beam(star: number, wakes: Wakes, rough: boolean): Steps<Beam> {
     const step = rough ? 2 : 1;
     const { x: sx, y: sy, kind, size, sheet: own, lean, open: flat } = form.stars[star] as Newborn;
     const great = kind === "great";
@@ -201,7 +214,7 @@ export function makeStarlight(form: Form, width: number, height: number) {
       blue += by * glowBlue;
     };
     for (let y = top; y < top + box.height; y += step) {
-      if ((y - top) % ROWS === ROWS - 1) yield;
+      if ((y - top) % ROWS === 0) yield;
       let n = (y - top) * box.width * 3;
       for (let x = left; x < left + box.width; x += step, n += 3 * step) {
         const [dx, dy] = [sx - x, sy - y];
@@ -286,13 +299,14 @@ export function makeStarlight(form: Form, width: number, height: number) {
 
   /** What there is before any star of the day: the gas's own faint glow, and dust in the
    * light of far-off stars overhead. */
-  const cradle = (cool: Color, warm: Color, shade: Color): Beam => {
+  function* cradle(cool: Color, warm: Color, shade: Color): Steps<Beam> {
     const got = new Uint16Array(width * height * 3);
     const sum = new Float32Array(3);
     const add = (color: Color, by: number) => {
       for (let c = 0; c < 3; c++) sum[c] = (sum[c] as number) + by * (color[c] as number);
     };
     for (let i = 0, n = 0; n < got.length; i++, n += 3) {
+      if (i % width === 0) yield;
       sum.fill(0);
       let through = 1;
       for (let s = dust.length - 1; s >= 0; s--) {
@@ -312,6 +326,6 @@ export function makeStarlight(form: Form, width: number, height: number) {
       for (let c = 0; c < 3; c++) got[n + c] = Math.min(65535, (sum[c] as number) * UNIT);
     }
     return { left: 0, top: 0, width, height, got };
-  };
+  }
   return { beam, cradle };
 }

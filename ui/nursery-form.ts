@@ -1,7 +1,7 @@
 /** The star nursery's gas and dust as shapes: what stands where, how thick it is, and
  * where each hour's star is born. No colours and no light yet. */
 
-import { billows, coarse, eddies, heaps, strands } from "./nursery-gas.ts";
+import { billows, coarse, eddies, heaps, type Steps, strands } from "./nursery-gas.ts";
 import { smooth } from "./scene-noise.ts";
 
 const clamp = (value: number) => Math.min(1, Math.max(0, value));
@@ -253,8 +253,10 @@ interface Birth {
   lean?: number;
   open?: number;
 }
-/** Where the star of each hour is born, from one in the morning on. Every sixth is a great
- * one. Most of the others are small and far, so that a splendid one is a find. */
+/** Where the star of each hour is born, from one in the morning on. Four are great ones, at
+ * one, six, twelve and five, and the last of these is the greatest: behind all the dust, in the
+ * midst of the picture, when most people are there to see. Most of the others are small and
+ * far, so that a splendid one is a find. */
 const BIRTHS: readonly Birth[] = [
   { x: 394, y: 94, kind: "great", size: 1 },
   { x: 174, y: 70, kind: "disc", size: 5, sheet: 3, jet: 26, lean: 0.5, open: 0.3 },
@@ -272,9 +274,9 @@ const BIRTHS: readonly Birth[] = [
   { x: 72, y: 146, kind: "buried", size: 1, sheet: 3 },
   { x: 246, y: 150, kind: "disc", size: 3.4, jet: 9, lean: 0.2, open: 0.3 },
   { x: 488, y: 208, kind: "buried", size: 1.1, sheet: 2 },
-  { x: 406, y: 292, kind: "clear", size: 0.6, sheet: 1 },
   { x: 360, y: 156, sheet: -1, kind: "great", size: 1 },
   { x: 470, y: 58, kind: "disc", size: 12, jet: 46, lean: 0.42, open: 0.2 },
+  { x: 406, y: 292, kind: "clear", size: 0.6, sheet: 1 },
   { x: 150, y: 322, kind: "clear", size: 1, sheet: 4 },
   { x: 552, y: 96, kind: "clear", size: 1.4 },
   { x: 222, y: 214, kind: "disc", size: 4.5, jet: 30, lean: -0.7, open: 0.16 },
@@ -329,7 +331,7 @@ const along = (line: Line, at: number) => {
   return lerp(from[1], to[1], smooth(from[0], to[0], at));
 };
 
-export function makeForm(width: number, height: number): Form {
+export function* makeForm(width: number, height: number): Steps<Form> {
   const count = width * height;
   const unit = Math.min(height / PLAN.height, width / 330);
   // The plan is drawn out to the stage's shape, and boughs grow thinner where it is narrow.
@@ -374,7 +376,7 @@ export function makeForm(width: number, height: number): Form {
       }),
     );
 
-  const dust = SHEETS.map((sheet): Dust => {
+  function* heaped(sheet: Sheet): Steps<Dust> {
     const { away, haze, seed, crest, rough, lee } = sheet;
     // What is near is big, and so are its billows.
     const scale = 1 - away * (away < 0 ? 1.6 : 0.5);
@@ -382,10 +384,10 @@ export function makeForm(width: number, height: number): Form {
     const [mist, rise, thin, shed, burns] = [floats(), floats(), floats(), floats(), floats()];
     const [blowX, blowY] = wind(sheet);
     const carried = eddies({ size: 0.012 / scale, turns: 4, by: 5 * scale, seed: seed + 41 });
-    const from = coarse(width, height, step(5), 2, (x, y, into) =>
+    const from = yield* coarse(width, height, step(5), 2, (x, y, into) =>
       into.set(carried(x / unit, y / unit)),
     );
-    const fog = coarse(width, height, step(4), 1, (x, y, into) => {
+    const fog = yield* coarse(width, height, step(4), 1, (x, y, into) => {
       if (!haze) return;
       const [u, v] = [x / unit, y / unit];
       const low = v - along(crest, x / width) * PLAN.height * sy + 60 * haze;
@@ -395,7 +397,7 @@ export function makeForm(width: number, height: number): Form {
     const parts = pieces([...placed(sheet.boughs), ...hung(sheet.heads)]);
     const gone = pieces(placed(sheet.cuts));
     const slender = Math.min(1, 0.5 + 0.5 * slim);
-    const shape = coarse(width, height, step(2), 5, (x, y, into) => {
+    const shape = yield* coarse(width, height, step(2), 5, (x, y, into) => {
       const [u, v] = [x / unit, y / unit];
       const [px, py] = [u + blowX(u, v), v + blowY(u, v)];
       let inside = py - along(crest, clamp((px * unit) / width)) * PLAN.height * sy;
@@ -448,6 +450,7 @@ export function makeForm(width: number, height: number): Form {
     const [deep, loose] = [floats(), floats()];
     for (let i = 0; i < count; i++) {
       const x = i % width;
+      if (x === 0) yield;
       const y = (i - x) / width;
       if (haze) mist[i] = fog(x, y)[0] as number;
       const at = shape(x, y);
@@ -474,6 +477,7 @@ export function makeForm(width: number, height: number): Form {
     }
     const SPAN = 2;
     for (let i = 0; i < count; i++) {
+      if (i % width === 0) yield;
       const own = deep[i] as number;
       if (own <= 0) continue;
       const x = i % width;
@@ -494,13 +498,15 @@ export function makeForm(width: number, height: number): Form {
       down[i] = gy;
     }
     return { away, hides, dense, across, down, mist, rise, thin, shed, burns };
-  });
+  }
+  const dust: Dust[] = [];
+  for (const sheet of SHEETS) dust.push(yield* heaped(sheet));
 
   /** A depth of open gas, drawn out into silk. `size` is how big its folds are. */
-  const silk = (seed: number, size: number): Gas => {
+  function* silk(seed: number, size: number): Steps<Gas> {
     const [body, edge] = [floats(), floats()];
     const carried = eddies({ size: 0.0065 / size, turns: 6, by: 5 * size, seed });
-    const slow = coarse(width, height, step(3), 4, (x, y, into) => {
+    const slow = yield* coarse(width, height, step(3), 4, (x, y, into) => {
       const [ox, oy] = carried(x / unit, y / unit);
       // Turned, since the cells of the noise would else lie square to the stage.
       const [px, py] = [(ox * 0.85 - oy * 0.53) / size, (ox * 0.53 + oy * 0.85) / size];
@@ -513,6 +519,7 @@ export function makeForm(width: number, height: number): Form {
       into[3] = billows(u * 0.0055, v * 0.0055, 2, seed + 31) * 5;
     });
     for (let i = 0; i < count; i++) {
+      if (i % width === 0) yield;
       let open = 1;
       for (const { hides } of dust) open *= 1 - (hides[i] as number);
       if (open < 0.01) continue;
@@ -531,7 +538,7 @@ export function makeForm(width: number, height: number): Form {
       edge[i] = front ** 3 * strong;
     }
     return { body, edge, from: carried };
-  };
+  }
 
   const stars = BIRTHS.map((birth): Newborn => {
     const { x, y, sheet = 0 } = birth;
@@ -553,8 +560,8 @@ export function makeForm(width: number, height: number): Form {
     dust,
     // Their seeds were picked by eye, for the river of light behind the pillars and the
     // wave that breaks under it.
-    far: silk(131, 2),
-    near: silk(132, 1.8),
+    far: yield* silk(131, 2),
+    near: yield* silk(132, 1.8),
     stars,
   };
 }

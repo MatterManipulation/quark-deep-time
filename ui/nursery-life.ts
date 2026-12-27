@@ -20,7 +20,7 @@ export interface Young extends Newborn {
 }
 
 /** What is hot, from white hot to embers. */
-type Heat = [core: string, hot: string, gold: string, amber: string, ember: string];
+type Heat = readonly [core: string, hot: string, gold: string, amber: string, ember: string];
 
 /** Each world's way round: how far out, how many minutes it takes, where it starts, and
  * how big it is beside the disc. */

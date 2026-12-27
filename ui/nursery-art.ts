@@ -1,6 +1,19 @@
 import type { ThemePalette } from "@matter/sdk/window";
 import { pixelArt } from "@matter/ui";
-import { makeForm } from "./nursery-form.ts";
+import {
+  arrived,
+  BIRTH,
+  crest,
+  flash,
+  HOUR,
+  KINDLES,
+  kindled,
+  makeCocoon,
+  makeRuns,
+  risen,
+} from "./nursery-birth.ts";
+import { makeForm, type Newborn } from "./nursery-form.ts";
+import type { Steps } from "./nursery-gas.ts";
 import {
   breathing,
   flareAt,
@@ -44,18 +57,30 @@ const LEVELS = 20;
 const MOST = 0.86;
 /** How bright it all is, as a camera's exposure. */
 const EXPOSURE = 1.7;
-/** How strong the day's last great star is, beside the others. */
-const LAST = 1.75;
+/** How strong the greatest star is beside the others: as it is about to be born, once its
+ * light has run out, and hours later. */
+const [WARM, BROKEN, FULL] = [0.3, 1.05, 1.85];
 /** The hours it takes the last night's stars to fade, once it is midnight. */
 const LEAVING = 0.8;
-/** The hours before its birth when a star begins to warm the dust, and when its light
- * begins to be worked out. */
-const [WARMS, AHEAD] = [0.4, 0.7];
+/** The hours before its birth when a star begins to warm the dust, and how long before that
+ * its light begins to be worked out. */
+const [WARMS, AHEAD] = [0.4, 0.3];
 /** How far the light of the gas swings as it flows, and that of what boils off the dust. */
 const [FLOWING, BOILING] = [0.19, 0.32];
 /** How far light swings round a great star and round a small one as it breathes, and how many
  * times that a flare adds. */
 const [GREAT, SMALL, FLARING] = [0.16, 0.3, 3];
+/** How much a fold brightens as the light of the greatest star first runs along it. */
+const CRESTS = 0.55;
+/** How many hours before the greatest birth the picture it leaves is begun. */
+const FORESEES = 0.1;
+/** How long the scene is prepared for at a time, in milliseconds: half a frame. */
+const SLICE = 8;
+/** How far the hour may go at a time and still not have leapt over the greatest birth, in
+ * ticks. */
+const LEAP = 80;
+/** Ticks to a minute. */
+const MINUTE = 480;
 
 interface Shining extends Young {
   /** How much of its light has reached the gas. */
@@ -69,12 +94,60 @@ export function createStarNursery(
   height: number,
   small: boolean,
   hourAt: (tick: number) => number,
-): Scene {
+): Scene & { prepare(tick: number): boolean } {
+  const data = new Uint8ClampedArray(width * height * 4);
+  const work = compose(palette, data, width, height, small, hourAt);
+  let made: Composed | undefined;
+  /** Goes on with making it, and says whether it is made. */
+  const make = () => {
+    const { done, value } = work.next();
+    if (done) made = value;
+    return made;
+  };
+  let first: Steps<void> | undefined;
+  return {
+    pixels: { width, height, data },
+    prepare(tick) {
+      const until = performance.now() + SLICE;
+      while (performance.now() < until) {
+        const ready = made ?? make();
+        if (!ready) continue;
+        first ??= ready.light(tick);
+        if (first.next().done) return false;
+      }
+      return true;
+    },
+    draw(tick, still) {
+      let ready = made;
+      while (!ready) ready = make();
+      return ready.draw(tick, still);
+    },
+  };
+}
+
+interface Composed extends Pick<Scene, "draw"> {
+  /** Lights the whole picture as it is at a tick, ahead of the first `draw`. */
+  light(tick: number): Steps<void>;
+}
+/** Does all of some work at once. */
+const finish = (work: Steps<void>) => {
+  while (!work.next().done);
+};
+
+/** Makes all the scene paints with, and what paints it into `data`. */
+function* compose(
+  palette: ThemePalette,
+  data: Uint8ClampedArray<ArrayBuffer>,
+  width: number,
+  height: number,
+  small: boolean,
+  hourAt: (tick: number) => number,
+): Steps<Composed> {
   const dark = palette.mode === "dark";
   const count = width * height;
-  const form = makeForm(width, height);
+  const form = yield* makeForm(width, height);
   const { unit, dust, far, near, stars } = form;
-  const starlight = makeStarlight(form, width, height);
+  const starlight = yield* makeStarlight(form, width, height);
 
   // ---- The colours of the light, by what it wakes.
 
@@ -151,6 +224,7 @@ export function createStarNursery(
   const open = new Float32Array(count);
   const clear = new Float32Array(count);
   for (let i = 0; i < count; i++) {
+    if (i % width === 0) yield;
     let through = 1;
     for (let s = dust.length - 1; s >= 0; s--) {
       (seen[s] as Float32Array)[i] = through;
@@ -191,34 +265,39 @@ export function createStarNursery(
 
   // ---- The hour: which stars there are, and how far along each is.
 
+  /** The greatest star, and the hour it is born. */
+  const greatest = stars.findIndex(({ sheet }) => sheet < 0);
+  const born = greatest + 1;
+  /** How many ticks ago its first seam opened, which is under 0 before. */
+  let burst = Number.NEGATIVE_INFINITY;
+  const isBreaking = () => burst >= 0 && burst < BIRTH;
   let shining: Shining[] = [];
   const beams: (Beam | undefined)[] = [];
-  let making: { k: number; work: Generator<void, Beam> } | undefined;
-  const cradle = starlight.cradle(
+  let making: { k: number; work: Steps<Beam> } | undefined;
+  const cradle = yield* starlight.cradle(
     light(blue),
     light(rose),
     light(violet, dark ? 1 : own < 100 ? 9 : 5),
   );
   /** The stars whose light has only been worked out roughly. */
   const rough = new Set<number>();
+  /** How long before its birth a star begins to warm the dust. */
+  const warms = (k: number) => (k === greatest ? KINDLES : WARMS);
   /** Whether a star's light can be seen `ahead` hours from now. */
   const isDue = (k: number, hour: number, ahead: number) =>
-    hour < LEAVING || hour - 1 - k >= -ahead;
+    hour < LEAVING || hour - 1 - k >= -ahead - warms(k);
   /** Works out all the light there is to see at once. The window waits for this, so it is done
-   * roughly, and well only for a still picture: in a moving one `prepare` soon does it over. */
-  const lightAll = (hour: number, still: boolean) => {
+   * roughly, and well only for a still picture: in a moving one `refine` soon does it over. */
+  function* lightAll(hour: number, still: boolean): Steps<void> {
     for (let k = 0; k < stars.length; k++) {
-      if (!isDue(k, hour, WARMS) || (beams[k] && !(still && rough.has(k)))) continue;
-      const work = starlight.beam(k, wakesOf[k] as Wakes, !still);
-      let step = work.next();
-      while (!step.done) step = work.next();
-      beams[k] = step.value;
+      if (!isDue(k, hour, 0) || (beams[k] && !(still && rough.has(k)))) continue;
+      beams[k] = yield* starlight.beam(k, wakesOf[k] as Wakes, !still);
       if (still) rough.delete(k);
       else rough.add(k);
     }
-  };
+  }
   /** Works out a part of the light of the next star that needs it. */
-  const prepare = (hour: number) => {
+  const refine = (hour: number) => {
     const next = (k: number) => isDue(k, hour, AHEAD) && (!beams[k] || rough.has(k));
     if (making && !next(making.k)) making = undefined;
     if (!making) {
@@ -233,54 +312,74 @@ export function createStarNursery(
     rough.delete(making.k);
     making = undefined;
   };
-  const setHour = (hour: number) => {
+  /** How strong the greatest star's light is: a glow in its knot, then all at once much of
+   * what it will be, and the rest over the evening. */
+  const strength = (age: number) =>
+    age <= 0 ? WARM * kindled(age) : BROKEN + (FULL - BROKEN) * smooth(BIRTH / HOUR, 3.5, age);
+  /** The stars there are at an hour. */
+  const starsAt = (hour: number) => {
     // Until the last night's stars are gone, they are a day older.
     const leaving = smooth(0, LEAVING, hour);
     const night = hour < LEAVING;
-    // Toward the end of the day the others bow to the last great one.
-    const evening = night ? 1 - leaving : smooth(18, 22, hour);
-    shining = [];
+    const stay = night ? 1 - leaving : 1;
+    // Once the greatest is born the others bow to it, a little at once and more by night.
+    const bows = 0.3 * smooth(born, born + BIRTH / HOUR, hour) + 0.7 * smooth(born, 21, hour);
+    const evening = night ? stay : bows;
+    const there: Shining[] = [];
     stars.forEach((star, k) => {
       const age = hour - 1 - k + (night ? 24 : 0);
-      if (age < -WARMS) return;
-      const stay = night ? 1 - leaving : 1;
+      if (age < -warms(k)) return;
+      if (k === greatest) {
+        there.push({
+          ...{ ...star, k, age, reached: stay * strength(age) },
+          lit: stay * risen(age * HOUR),
+        });
+        return;
+      }
       const lit = smooth(0, 0.07, age) * stay;
       const spread =
         0.04 * smooth(-WARMS, 0, age) + 0.36 * smooth(0, 0.6, age) + 0.6 * smooth(0, 4, age);
       // A great one leads for its own part of the day, and then settles among the others.
-      const lead =
-        star.kind !== "great"
-          ? 1
-          : star.sheet < 0
-            ? LAST * (0.7 + 0.35 * smooth(0.5, 5, age))
-            : k
-              ? 1.2 - 0.7 * smooth(5, 9, age)
-              : 1.35 - 0.5 * smooth(5, 9, age);
-      const bow = star.sheet < 0 ? 1 : 1 - 0.6 * evening;
-      const reached = stay * spread * lead * bow;
-      shining.push({ ...star, k, age, lit, reached });
+      const settles = smooth(5, 9, age);
+      const lead = star.kind !== "great" ? 1 : k ? 1.2 - 0.7 * settles : 1.35 - 0.5 * settles;
+      const reached = stay * spread * lead * (1 - 0.6 * evening);
+      there.push({ ...star, k, age, lit, reached });
     });
+    return there;
+  };
+  /** The stars as they light the picture. While the greatest breaks through that is as they
+   * were just before, and `dawn` has the picture its light leaves. */
+  let lighting: Shining[] = [];
+  let after: Shining[] = [];
+  const setHour = (hour: number) => {
+    shining = starsAt(hour);
+    burst = Math.round((hour - born) * HOUR);
+    lighting = isBreaking() ? starsAt(born) : shining;
   };
 
   // ---- A pixel at an hour.
 
-  const { along, across, patch, stream } = makeCurrents(form, width, height);
+  yield;
+  const { along, across, patch, stream } = yield* makeCurrents(form, width, height);
   /** Which star a pixel's light swells with, counted from 1, and by how much; and how many
    * ticks a flare takes to get there. */
   const whose = new Uint8Array(count);
   const swing = new Uint8Array(count);
   const late = new Uint8Array(count);
   /** How much there is to see of what boils off the dust. */
-  const boils = Uint8Array.from({ length: count }, (_, i) => {
-    const seenOf = ({ shed }: (typeof dust)[number], s: number) =>
-      (shed[i] as number) * ((seen[s] as Float32Array)[i] as number);
-    return Math.min(255, 255 * Math.max(0, ...dust.map(seenOf)));
-  });
+  const boils = new Uint8Array(count);
+  for (let i = 0; i < count; i++) {
+    if (i % width === 0) yield;
+    let most = 0;
+    for (const [s, { shed }] of dust.entries())
+      most = Math.max(most, (shed[i] as number) * ((seen[s] as Float32Array)[i] as number));
+    boils[i] = Math.min(255, 255 * most);
+  }
   /** The light that falls on a row, how strong it is by now, and whose it is. */
   let lights: { beam: Beam; by: number; star?: Shining }[] = [];
-  const lookAlong = (y: number) => {
+  const lookAlong = (y: number, stars: readonly Shining[]) => {
     lights = [{ beam: cradle, by: 1 / UNIT }];
-    for (const star of shining) {
+    for (const star of stars) {
       const beam = beams[star.k];
       if (beam && y >= beam.top && y < beam.top + beam.height)
         lights.push({ beam, by: star.reached / UNIT, star });
@@ -301,7 +400,7 @@ export function createStarNursery(
     swing[i] = much;
     late[i] = Math.min(255, gone * 0.7 + (patch[i] as number) * 0.15);
   };
-  const shade = (i: number) => {
+  const shade = (i: number, marks = true) => {
     const x = i % width;
     const y = (i - x) / width;
     // Where two lights meet the stronger gives the hue, since teal and peach in equal
@@ -324,7 +423,7 @@ export function createStarNursery(
       b += blue * by * own;
       if (own > most) [most, first] = [own, star];
     }
-    stirs(i, x, y, first, most / strength);
+    if (marks) stirs(i, x, y, first, most / strength);
     const by = strength / Math.max(r, g, b, 1e-9);
     [r, g, b] = [r * by, g * by, b * by];
     const star = old.get(i);
@@ -339,9 +438,20 @@ export function createStarNursery(
 
   // ---- What is laid over it each time.
 
-  const data = new Uint8ClampedArray(count * 4);
   const shown = new Uint32Array(data.buffer);
   const base = new Uint32Array(count);
+  /** The picture once the greatest star has broken through, and how many rows of it are done;
+   * and when its light gets to each pixel. */
+  const dawn = new Uint32Array(count);
+  let dawned = 0;
+  yield;
+  const runs = yield* makeRuns(form, stars[greatest] as Newborn, width, height);
+  const foresee = () => {
+    if (dawned === 0) after = starsAt(born + BIRTH / HOUR);
+    lookAlong(dawned, after);
+    for (let i = dawned * width, end = i + width; i < end; i++) dawn[i] = shade(i, false);
+    dawned++;
+  };
   /** The same, with the gas's light where it has flowed to. */
   const lit = new Uint32Array(count);
   /** A pixel with so many times its light, which on paper is so much more ink. */
@@ -359,25 +469,45 @@ export function createStarNursery(
     );
   };
   /** How far each pixel's light swings as the gas flows; that on dust hardly does. */
-  const flowing = Float32Array.from(open, (past) => 0.5 * FLOWING * (0.2 + 0.8 * past));
+  const flowing = open.map((past) => 0.5 * FLOWING * (0.2 + 0.8 * past));
+  /** How bright a fold of the gas each pixel is on, 0–1. */
+  const folds = open.map(
+    (past, i) => past * Math.min(1, (near.edge[i] as number) + 0.7 * (far.edge[i] as number)),
+  );
+  /** A pixel's light while the greatest star's gets to it. */
+  const dawning = (i: number) => {
+    const by = arrived(burst - (runs[i] as number));
+    const from = base[i] as number;
+    if (by <= 0) return from;
+    const to = dawn[i] as number;
+    const channel = (at: number) =>
+      Math.round(lerp((from >> at) & 255, (to >> at) & 255, by)) << at;
+    return ((255 << 24) | channel(16) | channel(8) | channel(0)) >>> 0;
+  };
   const clocks = new Int32Array(256);
   const swings = new Float32Array(256);
   const flares = new Int32Array(256);
+  /** The other stars don't flare while the greatest breaks through. */
+  let hush = 1;
   /** Which stars there are to stir with at a moment, and where each is in its swell. */
   const wind = (tick: number) => {
-    const born = shining.filter(({ lit }) => lit > 0.5).map(({ k }) => k);
-    const { which, since } = flaring(tick, born);
+    const seen = shining.filter(({ lit }) => lit > 0.5).map(({ k }) => k);
+    const { which, since } = flaring(tick, seen);
     flares.fill(-1);
-    for (const { k, kind, lit } of shining) {
+    hush = 1 - smooth(-0.02 * HOUR, 0, burst) * smooth(BIRTH + 0.02 * HOUR, BIRTH, burst);
+    for (const { k, kind, lit, age } of shining) {
       const great = kind === "great";
       clocks[k + 1] = breathing(k, great, tick);
-      swings[k + 1] = ((great ? GREAT : SMALL) * lit) / 255;
+      // The greatest stirs the dust round it before there is anything of it to see.
+      const stirs = k === greatest ? Math.max(lit, 1.6 * kindled(age) * (1 - lit)) : lit;
+      swings[k + 1] = ((great ? GREAT : SMALL) * stirs) / 255;
       if (k === which) flares[k + 1] = since;
     }
   };
   /** Gives pixels their light as it is by now: all of them, or the next few. */
   const stir = (tick: number, all: boolean) => {
     const [on, over, off] = [paced(tick, 13), paced(-tick, 9), paced(tick, 3)];
+    const breaking = isBreaking();
     const [step, lane, third] = all
       ? [1, 0, 0]
       : [STIRS, turn % STIRS, Math.floor(turn / STIRS) % 3];
@@ -387,7 +517,7 @@ export function createStarNursery(
       for (let i = y * width + shift, n = y; i < end; i += step, n++) {
         const who = whose[i] as number;
         const boil = boils[i] as number;
-        if (who === 0 && boil < 8 && !all && n % 3 !== third) continue;
+        if (who === 0 && boil < 8 && !all && !breaking && n % 3 !== third) continue;
         const flows = swell((along[i] as number) + on) + swell((across[i] as number) + over);
         let by = 1 + (flowing[i] as number) * flows;
         if (boil) by += boil * (BOILING / 255) * swell((stream[i] as number) + off);
@@ -395,10 +525,11 @@ export function createStarNursery(
           const flare = flares[who] as number;
           const swells =
             swell((patch[i] as number) + (clocks[who] as number)) +
-            (flare < 0 ? 0 : FLARING * flareAt(flare - (late[i] as number)));
+            (flare < 0 ? 0 : FLARING * hush * flareAt(flare - (late[i] as number)));
           by += (swing[i] as number) * (swings[who] as number) * swells;
         }
-        lit[i] = gain(base[i] as number, by);
+        if (breaking) by += CRESTS * (folds[i] as number) * crest(burst - (runs[i] as number));
+        lit[i] = gain(breaking ? dawning(i) : (base[i] as number), by);
       }
     }
   };
@@ -417,13 +548,20 @@ export function createStarNursery(
       Math.round(lerp((under >> 16) & 255, b, by)),
     ]);
   };
-  const life = makeLife(
-    palette,
-    [mix(pale, gold, 0.85), mix(pale, gold, 0.4), gold, yellow, red],
-    unit,
-    small ? Math.sqrt(calm) : 1,
+  const heat = [mix(pale, gold, 0.85), mix(pale, gold, 0.4), gold, yellow, red] as const;
+  const life = makeLife(palette, heat, unit, small ? Math.sqrt(calm) : 1, lay);
+  yield;
+  const cocoon = makeCocoon(
+    form,
+    stars[greatest] as Newborn,
+    [
+      tinter(palette)(mix(blue, violet, 0.25), dark ? 0.3 * calm : 0.5),
+      tinter(palette)(mix(red, yellow, 0.25), dark ? 0.8 * calm : 0.7),
+    ],
+    heat.map((color) => tinter(palette)(color, calm)).reverse(),
     lay,
   );
+  yield;
   const motes = makeMotes(form, seen, width, height);
   const embers = [red, mix(red, yellow, 0.5), yellow, gold].map((color) =>
     tinter(palette)(color, calm),
@@ -457,42 +595,93 @@ export function createStarNursery(
   let since = 0;
   let held = false;
   let turn = 0;
+  /** The hour the whole picture was lit for ahead of time, until it is shown. */
+  let ready = Number.NaN;
+  /** The clock is told by the minute, and the ticks since then say how far into it we are. */
+  const tell = (now: number) => {
+    const told = hourAt(now);
+    // The scene may be made in the midst of a minute, or the computer wake in one.
+    if (told !== minute) [minute, since] = [told, now - (now % MINUTE)];
+    return told;
+  };
+  /** With motion reduced the greatest birth is never caught half way: it is over at once. */
+  const settled = (told: number) =>
+    told >= born && told < born + BIRTH / HOUR ? born + BIRTH / HOUR : told;
+  /** The hour to show: as it is told, and how far into its minute it is. */
+  const hourOf = (told: number, now: number, still: boolean) =>
+    still ? settled(told) : told + Math.min(1, (now - since) / MINUTE) / 60;
+  /** Whether the greatest birth is still to come at an hour, goes on, or is over. */
+  const stageOf = (hour: number) => {
+    const ticks = Math.round((hour - born) * HOUR);
+    return ticks < 0 ? 0 : ticks < BIRTH ? 1 : 2;
+  };
+  /** Whether the hour leaps into, within, out of or over the greatest birth. */
+  const leaps = (from: number, to: number) =>
+    Math.abs(to - from) * HOUR > LEAP && (stageOf(from) !== stageOf(to) || stageOf(to) === 1);
+  /** Gives every pixel the light of the hour. */
+  function* relight(still: boolean): Steps<void> {
+    yield* lightAll(hour, still);
+    for (let y = 0, i = 0; y < height; y++) {
+      lookAlong(y, lighting);
+      for (const end = i + width; i < end; i++) base[i] = shade(i);
+      yield;
+    }
+    dawned = 0;
+    while (isBreaking() && dawned < height) {
+      foresee();
+      yield;
+    }
+  }
+  /** Before the greatest birth, works out some of the picture it leaves, in time to have it all;
+   * and once its light is everywhere, takes that picture for the one there is. */
+  const turnTo = () => {
+    if (isBreaking()) while (dawned < height) foresee();
+    else if (burst >= -FORESEES * HOUR && burst < 0) {
+      // This comes round every other tick.
+      const rows = Math.ceil((height - dawned) / Math.max(1, Math.floor(-burst / 2) - 1));
+      for (let n = 0; n < rows; n++) foresee();
+    } else if (dawned > 0) {
+      if (burst >= BIRTH && dawned === height) base.set(dawn);
+      dawned = 0;
+    }
+  };
   return {
-    pixels: { width, height, data },
+    *light(now) {
+      hour = hourOf(tell(now), now, false);
+      setHour(hour);
+      yield* relight(false);
+      ready = hour;
+    },
     draw(now, still = false) {
-      const told = hourAt(now);
-      if (told !== minute) [minute, since] = [told, now];
+      const told = tell(now);
       const by = Math.abs(told - oldest);
       // Behind by more than a few minutes, as when the computer wakes or the hour is dragged
       // along, it catches up at once.
-      const whole = !(Math.min(by, 24 - by) < 0.1) || still !== held;
+      const next = hourOf(told, now, still);
+      const whole = !(Math.min(by, 24 - by) < 0.1) || still !== held || leaps(hour, next);
       held = still;
       if (!whole && !still && now % 2 !== 0) {
-        prepare(hour);
+        refine(hour);
+        turnTo();
         return false;
       }
       if (still && !whole) return false;
       const tick = still ? 0 : now;
-      if (whole || now % 8 === 0) {
-        // The clock is told by the minute, and the ticks since then say how far into it we are.
-        hour = still ? told : told + Math.min(1, (now - since) / 480) / 60;
-        setHour(hour);
-      }
+      hour = next;
+      setHour(hour);
       wind(tick);
       if (whole) {
         oldest = began = hour;
-        lightAll(hour, still);
-        for (let y = 0, i = 0; y < height; y++) {
-          lookAlong(y);
-          for (const end = i + width; i < end; i++) base[i] = shade(i);
-        }
+        if (still || !(Math.abs(hour - ready) < 0.1) || leaps(ready, hour)) finish(relight(still));
+        ready = Number.NaN;
         stir(tick, true);
       } else {
+        if (isBreaking() || dawned === height) turnTo();
         // Scattered so that no two neighbours change together.
         const cell = (turn * 37) % CELLS;
         if (cell === 0) [oldest, began] = [began, hour];
         for (let y = cell >> 4; y < height; y += 16) {
-          lookAlong(y);
+          lookAlong(y, lighting);
           for (let i = y * width + (cell & 15), end = (y + 1) * width; i < end; i += 16)
             base[i] = shade(i);
         }
@@ -501,12 +690,15 @@ export function createStarNursery(
       }
       shown.set(lit);
       glimmer(tick);
+      cocoon(burst, tick);
       for (const star of shining) {
-        const flare = flareAt(flares[star.k + 1] as number);
+        const own = star.k === greatest ? flash(burst) : 0;
+        const flare = Math.max(own, hush * flareAt(flares[star.k + 1] as number));
         if (star.lit <= 0 || star.kind === "buried") continue;
-        if (star.kind === "great")
-          life.shine(star, tick, flare, 2.4 * Math.max(0.7, unit), 17 * unit);
-        else if (star.kind === "clear")
+        if (star.kind === "great") {
+          const [r, long] = star.k === greatest ? [2.9, 25] : [2.4, 17];
+          life.shine(star, tick, flare, r * Math.max(0.7, unit), long * unit);
+        } else if (star.kind === "clear")
           life.shine(star, tick, flare, 0.9 * star.size, 5 * star.size * unit);
         else life.system(star, tick, flare);
       }

@@ -3,7 +3,7 @@
  * and motes that catch the light. */
 import { pixelArt } from "@matter/ui";
 import type { Form } from "./nursery-form.ts";
-import { billows, coarse } from "./nursery-gas.ts";
+import { billows, coarse, type Steps } from "./nursery-gas.ts";
 import { smooth } from "./scene-noise.ts";
 
 const { hash, seeded } = pixelArt;
@@ -59,11 +59,15 @@ export interface Currents {
   /** For what streams off dust in wisps, toward the heart of the light. */
   stream: Int16Array;
 }
-export function makeCurrents({ unit, near, heart }: Form, width: number, height: number): Currents {
+export function* makeCurrents(
+  { unit, near, heart }: Form,
+  width: number,
+  height: number,
+): Steps<Currents> {
   const count = width * height;
   const [along, across] = [new Int16Array(count), new Int16Array(count)];
   const [patch, stream] = [new Int16Array(count), new Int16Array(count)];
-  const slow = coarse(width, height, Math.max(1, Math.round(4 * unit)), 4, (x, y, into) => {
+  const slow = yield* coarse(width, height, Math.max(1, Math.round(4 * unit)), 4, (x, y, into) => {
     const [u, v] = [x / unit, y / unit];
     // The gas was drawn out by eddies, so what moves evenly where it came from curls here.
     const [ox, oy] = near.from(u, v);
@@ -73,7 +77,8 @@ export function makeCurrents({ unit, near, heart }: Form, width: number, height:
     const gone = Math.hypot(x - heart.x, y - heart.y) / unit;
     into[3] = RISE * (gone / 13 + 6 * billows(u * 0.05, v * 0.05, 2, 631));
   });
-  for (let y = 0, i = 0; y < height; y++)
+  for (let y = 0, i = 0; y < height; y++) {
+    yield;
     for (let x = 0; x < width; x++, i++) {
       const at = slow(x, y);
       along[i] = at[0] as number;
@@ -81,6 +86,7 @@ export function makeCurrents({ unit, near, heart }: Form, width: number, height:
       patch[i] = at[2] as number;
       stream[i] = at[3] as number;
     }
+  }
   return { along, across, patch, stream };
 }
 
