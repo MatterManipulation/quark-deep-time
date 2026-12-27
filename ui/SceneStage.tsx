@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { quietScene } from "./quiet-scene.ts";
 import { useSettled } from "./settled.ts";
 import { SMALL_PIXEL, smallStage } from "./small-stage.ts";
+import { soon } from "./soon.ts";
 
 /** A whole stage painted as one picture, which may follow the time of day. */
 export interface Scene {
@@ -32,18 +33,6 @@ const PIXEL = 3;
 /** How often the light moves on with motion reduced, in milliseconds: Matter's clock
  * takes no steps then. */
 const MOVES_ON = 10 * 60_000;
-
-/** Goes on with work once the page has seen to its own, without the wait a browser puts
- * between timers that follow each other. Answers how to call it off. */
-function soon(work: () => void): () => void {
-  const { port1, port2 } = new MessageChannel();
-  port1.onmessage = () => {
-    port1.close();
-    work();
-  };
-  port2.postMessage(undefined);
-  return () => port1.close();
-}
 
 /** A background that shows the scene `make` makes, a module's own function, sized to
  * the window. It is painted when the scene says it changed; with motion reduced, only

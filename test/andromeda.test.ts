@@ -280,10 +280,14 @@ test("after the clock jumps, as when the computer wakes, the sky is soon the one
     Andromeda,
   ];
   const later = Math.floor(clock(20) / TICK_MS);
-  for (const sky of [woken, today]) sky.draw(Math.floor(DAWN / TICK_MS));
+  const open = (sky: Andromeda, tick: number) => {
+    while (sky.prepare(tick, true));
+    sky.draw(tick);
+  };
+  for (const sky of [woken, today]) open(sky, Math.floor(DAWN / TICK_MS));
   // A minute and a half on.
   for (let tick = 0; tick < 720; tick++) woken.draw(later + tick);
-  fresh.draw(later + 719);
+  open(fresh, later + 719);
   /** How far two skies are from each other, on average, of 255: two a round apart
    * are themselves apart, for the loose stars move on. */
   const apart = (a: Andromeda, b: Andromeda) => {
@@ -296,14 +300,13 @@ test("after the clock jumps, as when the computer wakes, the sky is soon the one
 });
 
 test("a sky in another theme or size shows nothing until it is whole, so the last one can stay", () => {
-  const sky = createAndromeda({ ...STAGE, palette: tokyoNight, replaces: true });
-  const from = Math.floor(clock(18) / TICK_MS);
-  let tick = 0;
-  while (!sky.draw(from + tick)) {
-    tick++;
-    expect(tick).toBeLessThan(400);
-  }
-  expect(tick).toBeGreaterThan(0);
+  const sky = createAndromeda({ ...STAGE, palette: tokyoNight });
+  const at = Math.floor(clock(18) / TICK_MS);
+  let steps = 0;
+  while (sky.prepare(at, true)) steps++;
+  expect(steps).toBeGreaterThan(0);
+  expect(sky.pixels.data.every((value) => value === 0)).toBe(true);
+  expect(sky.draw(at)).toBe(true);
   // And then it is there everywhere.
   const { data } = sky.pixels;
   for (let at = 3; at < data.length; at += 4)

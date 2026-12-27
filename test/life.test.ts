@@ -96,7 +96,7 @@ test("on paper Andromeda lives too", () => {
 
 test("after a jump of the clock nothing of the old sky is left in the new one", () => {
   const woken = arts.Andromeda(tokyoNight);
-  woken.draw(tickAt(2));
+  while (!woken.draw(tickAt(2)));
   const before = woken.pixels.data.slice();
   // Until the sky for then is ready the old one stays, and then it is there whole.
   let tick = tickAt(16);

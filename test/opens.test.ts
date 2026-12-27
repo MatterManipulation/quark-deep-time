@@ -29,6 +29,13 @@ async function opened() {
   return createAndromeda({ ...scene, palette: tokyoNight });
 }
 const tickAt = (hour: number) => Math.floor(clockAt(hour) / TICK_MS);
+/** Brings its first sky up, and says how much work that took, in milliseconds. */
+function comesUp(sky: Awaited<ReturnType<typeof opened>>, tick: number) {
+  const from = performance.now();
+  while (sky.prepare(tick, true));
+  expect(sky.draw(tick)).toBe(true);
+  return performance.now() - from;
+}
 /** How far two pictures are from each other in green, on average, of 255. */
 const apart = (a: Uint8ClampedArray, b: Uint8ClampedArray) => {
   let sum = 0;
@@ -40,19 +47,14 @@ test.each([4, 13, 17, 19, 21, 23.3, 23.7, 26])(
   "opened at %d h, the sky is up within three seconds",
   async (hour) => {
     const sky = await opened();
-    let ticks = 0;
-    while (!sky.draw(tickAt(hour) + ticks)) {
-      ticks++;
-      expect(ticks).toBeLessThan(500);
-    }
-    expect((ticks * TICK_MS) / 1000).toBeLessThan(3);
+    expect(comesUp(sky, tickAt(hour))).toBeLessThan(3000);
   },
 );
 
 test("the first sky of an evening is the one all its stars make, only softer, and the rest join exactly", async () => {
   const sky = await opened();
-  let tick = tickAt(21);
-  while (!sky.draw(tick)) tick++;
+  const tick = tickAt(21);
+  comesUp(sky, tick);
   const first = sky.pixels.data.slice();
   // Another has them all from the start.
   const other = await opened();
@@ -76,7 +78,7 @@ test("the stars left out of the first sky of an evening are soon followed too", 
   });
   const sky = await opened();
   let tick = tickAt(21);
-  while (!sky.draw(tick)) tick++;
+  comesUp(sky, tick);
   expect([...followed]).toEqual([0]);
   for (const until = tick + 60 * 8; tick < until; tick++) sky.draw(tick);
   expect([...followed].sort()).toEqual([0, 1, 2, 3]);

@@ -87,7 +87,7 @@ function* sheetAt(
  * is made with one share, and the others are in the next. */
 const SHARES = 4;
 /** How many sheets behind the rest may be and still be waited for. */
-const NEARLY = 12;
+const NEARLY = 4;
 /** Whether every share of a galaxy's stars has been followed nearly as far as `key`. */
 const allNear = (which: string, key: number) =>
   Array.from({ length: SHARES }, (_, share) => share).every((share) =>

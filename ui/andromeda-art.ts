@@ -16,9 +16,9 @@ export const PIXEL = 3;
  * the last one comes up, one place of every tile of 16 × 8 pixels a tick, no
  * two neighbours close in time, so nothing is ever seen to change. */
 const ROUND = 128;
-/** How long the first picture may hold everything up, then each tick until the sky
- * has caught up, there or after a jump of the clock, and any other; in milliseconds. */
-const [FIRST, HASTE, USUAL] = [1000, 30, 16] as const;
+/** How long each tick may take until the sky has caught up after a jump of the clock,
+ * then any other, and a step of a first picture; in milliseconds. */
+const [HASTE, USUAL, STEP] = [30, 16, 8] as const;
 /** A jump of the clock this long, in billions of years, is made up in haste. */
 const LEAP = 0.05;
 /** How far round the time's words the sky is dimmed for them, in art pixels. */
@@ -34,8 +34,9 @@ export interface Andromeda {
    * then stands still. */
   draw(tick: number, whole?: boolean): boolean;
   /** Does a few milliseconds of what a `whole` draw at `tick` would do at once, and
-   * says whether there is more. */
-  prepare(tick: number): boolean;
+   * says whether there is more. In a `hurry` it does the same for the first sky of all,
+   * which may be softer than the next, and nothing once that is up. */
+  prepare(tick: number, hurry?: boolean): boolean;
 }
 
 export function createAndromeda(scene: {
@@ -50,12 +51,8 @@ export function createAndromeda(scene: {
   compact?: boolean;
   /** How long one of the clock's steps is, in milliseconds. */
   tickMs: number;
-  /** It takes the place of a sky already up, in another theme or size, which can
-   * stay until this one is whole, so its first picture is made as the clock runs.
-   * Not, unless said. */
-  replaces?: boolean;
 }): Andromeda {
-  const { palette, width, height, titleRowEnd, compact, tickMs, replaces } = scene;
+  const { palette, width, height, titleRowEnd, compact, tickMs } = scene;
   const stage = stageOf(width, height, PIXEL);
   const count = width * height;
   const data = new Uint8ClampedArray(count * 4);
@@ -172,10 +169,11 @@ export function createAndromeda(scene: {
 
   return {
     pixels: { width, height, data },
-    prepare(tick) {
+    prepare(tick, hurry = false) {
+      if (hurry && shown) return false;
       const time = collisionTime(tick * tickMs);
-      if (!work || rushed || aim !== time) begin(time, false);
-      const until = performance.now() + USUAL;
+      if (!work || rushed !== hurry || aim !== time) begin(time, hurry);
+      const until = performance.now() + STEP;
       while (!done && performance.now() < until) step();
       return !done;
     },
@@ -187,9 +185,8 @@ export function createAndromeda(scene: {
         shown = false;
         settle();
       } else {
-        const first = Number.isNaN(aim);
-        const leapt = first || time < aim || time > aim + LEAP;
-        behind ||= leapt;
+        const leapt = Number.isNaN(aim) || time < aim || time > aim + LEAP;
+        behind ||= leapt || !shown;
         jumped ||= leapt && Math.abs(tick - last) > ROUND;
         last = tick;
         // A sky wanted for another time altogether is not finished first.
@@ -197,7 +194,7 @@ export function createAndromeda(scene: {
           begin(time, behind);
         }
         if (behind) {
-          const until = performance.now() + (first && !replaces ? FIRST : HASTE);
+          const until = performance.now() + HASTE;
           while (!done && performance.now() < until) step();
         } else if (tick % 2 !== 0) {
           // It works on odd ticks and shows on even ones, so neither is long.

@@ -2,6 +2,7 @@ import type { BackgroundProps } from "@matter/sdk/window";
 import { useEffect, useMemo, useRef } from "react";
 import { createAndromeda, PIXEL } from "./andromeda-art.ts";
 import { useSettled } from "./settled.ts";
+import { soon } from "./soon.ts";
 
 /** How often the sky moves on with motion reduced, in milliseconds: Matter's clock
  * takes no steps then. */
@@ -14,8 +15,6 @@ const MOVES_ON = 10 * 60_000;
  * it stands in. */
 export function Andromeda({ palette, viewport, titleRow, compact, still, clock }: BackgroundProps) {
   const canvas = useRef<HTMLCanvasElement>(null);
-  /** Whether any sky has been shown yet. */
-  const isUp = useRef(false);
   const { size, changed } = useSettled(viewport, compact, titleRow.right);
   const titleRowEnd = size.end;
   const width = Math.ceil(size.width / PIXEL);
@@ -23,16 +22,7 @@ export function Andromeda({ palette, viewport, titleRow, compact, still, clock }
   const left = Math.floor((size.width - width * PIXEL) / 2);
   const top = Math.floor((size.height - height * PIXEL) / 2);
   const sky = useMemo(
-    () =>
-      createAndromeda({
-        palette,
-        width,
-        height,
-        titleRowEnd,
-        compact,
-        tickMs: clock.ms,
-        replaces: isUp.current,
-      }),
+    () => createAndromeda({ palette, width, height, titleRowEnd, compact, tickMs: clock.ms }),
     [palette, width, height, titleRowEnd, compact, clock.ms],
   );
   useEffect(() => {
@@ -47,7 +37,7 @@ export function Andromeda({ palette, viewport, titleRow, compact, still, clock }
         context.canvas.width = pixels.width;
         context.canvas.height = pixels.height;
       }
-      [isSized, isUp.current] = [true, true];
+      isSized = true;
       context.putImageData(image, 0, 0);
     };
     if (still) {
@@ -68,8 +58,19 @@ export function Andromeda({ palette, viewport, titleRow, compact, still, clock }
     const tick = (now: number) => {
       if (sky.draw(now)) put();
     };
-    tick(clock.now());
-    return clock.subscribe(tick);
+    // The canvas keeps the sky before this one until this one's first is ready.
+    const opened = clock.now();
+    let stop: (() => void) | undefined;
+    const prepare = () => {
+      if (sky.prepare(opened, true)) {
+        stop = soon(prepare);
+        return;
+      }
+      tick(clock.now());
+      stop = clock.subscribe(tick);
+    };
+    prepare();
+    return () => stop?.();
   }, [sky, still, clock]);
   return (
     <div className="deep-time-stage" aria-hidden="true">
