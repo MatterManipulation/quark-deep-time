@@ -23,6 +23,9 @@ const RIMS = 0.09;
 /** Bowls that others have struck in it: how many, and how deep for their width. */
 const BOWLS = 9;
 
+/** How far a boulder of this size reaches at the most, in pixels. */
+export const reachOf = (size: number, lumpy: number) => size * (1 + RIMS + HIGHEST * lumpy) + 2;
+
 /** Draws a boulder: a solid shape followed from the eye to where a sight meets it, so that
  * its edge and its slopes are the same ground. */
 export function* drawRock(
@@ -79,7 +82,7 @@ export function* drawRock(
     return 1 + Math.min(HIGHEST, high) * lumpy + scars * Math.max(0.5, lumpy);
   };
   const finely = size > 26 ? 2 : size > 7 ? 1 : 0;
-  const reach = size * (1 + RIMS + HIGHEST * lumpy) + 2;
+  const reach = reachOf(size, lumpy);
   for (let y = Math.max(0, Math.floor(cy - reach)); y < Math.min(height, cy + reach); y++) {
     if (y % ROWS === 0) yield;
     for (let x = Math.max(0, Math.floor(cx - reach)); x < Math.min(width, cx + reach); x++) {

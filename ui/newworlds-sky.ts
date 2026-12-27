@@ -1,4 +1,5 @@
 import { pixelArt } from "@matter/ui";
+import { type Stream, streamOf } from "./newworlds-life.ts";
 import type { Eye } from "./newworlds-view.ts";
 import type { Plate } from "./newworlds-worlds.ts";
 import { smooth, sweep } from "./scene-noise.ts";
@@ -96,7 +97,7 @@ export function layZodiac(
 }
 
 /** The winds that leave the poles of a star being born, in knots, each a shock where a gust
- * runs into the one before. */
+ * runs into the one before. Tells where gas streams along them. */
 export function* drawJets(
   { width, height, light, warm }: Plate,
   eye: Eye,
@@ -105,8 +106,9 @@ export function* drawJets(
   tick: number,
   /** How much of what lies behind the disc shows at a pixel. */
   behind: (x: number, y: number) => number,
-): Steps<void> {
-  if (much <= 0) return;
+): Steps<Stream> {
+  const stream = streamOf(0.32, 13);
+  if (much <= 0) return stream;
   const { star } = eye;
   const far = Math.hypot(eye.from.x, eye.from.y, eye.from.z);
   // The way the poles point on the stage.
@@ -166,11 +168,18 @@ export function* drawJets(
       light[at] = (light[at] as number) + gives;
       warm[at] =
         (warm[at] as number) + gives * (0.93 - 0.32 * Math.min(1, gives) - 0.5 * a * (1 - torn));
+      if (gives < 0.05) continue;
+      stream.at.push(at);
+      stream.gives.push(0.9 * gives);
+      stream.along.push(Math.abs(along) + 4 * curl);
+      stream.lane.push(side);
     }
   }
+  return stream;
 }
 
-/** Comets still fall: their gas blows straight from the star, their dust lags in a curve. */
+/** Comets still fall: their gas blows straight from the star, their dust lags in a curve.
+ * Tells where their tails stream. */
 export function drawComet(
   { width, height, light, warm }: Plate,
   star: { x: number; y: number },
@@ -178,16 +187,18 @@ export function drawComet(
   long: number,
   much: number,
   bend: number,
-) {
-  if (much <= 0) return;
+): Stream {
+  const stream = streamOf(0.42, 9);
+  if (much <= 0) return stream;
   const far = Math.hypot(x - star.x, y - star.y);
   const [dx, dy] = [(x - star.x) / far, (y - star.y) / far];
   const lay = (px: number, py: number, amount: number, hue: number) => {
     const [xi, yi] = [Math.floor(px), Math.floor(py)];
-    if (xi < 0 || yi < 0 || xi >= width || yi >= height) return;
+    if (xi < 0 || yi < 0 || xi >= width || yi >= height) return -1;
     const at = yi * width + xi;
     light[at] = (light[at] as number) + amount;
     warm[at] = (warm[at] as number) + amount * hue;
+    return at;
   };
   for (let y0 = Math.floor(-long); y0 <= long; y0++)
     for (let x0 = Math.floor(-long); x0 <= long; x0++) {
@@ -198,7 +209,14 @@ export function drawComet(
       const lag = off - bend * long * along * along;
       const dust = Math.exp(-((lag / (1 + long * 0.13 * along)) ** 2)) * (1 - along) ** 2 * 0.5;
       if (gas + dust < 0.01) continue;
-      lay(x + x0, y + y0, much * (gas + dust), (gas * 0.25 + dust * 0.52) / (gas + dust));
+      const hue = (gas * 0.25 + dust * 0.52) / (gas + dust);
+      const at = lay(x + x0, y + y0, much * (gas + dust), hue);
+      if (at < 0 || gas + dust < 0.03) continue;
+      stream.at.push(at);
+      stream.gives.push(much * (0.9 * gas + 0.55 * dust));
+      stream.along.push(along * long);
+      // Gas and dust both go in threads, the dust more evenly.
+      stream.lane.push(gas > dust ? Math.round(off / 1.6) : 20 + Math.round(lag / 2.5));
     }
   for (const [ox, oy, amount] of [
     [0, 0, 1.6],
@@ -208,4 +226,5 @@ export function drawComet(
     [0, -1, 0.5],
   ] as const)
     lay(x + ox, y + oy, much * amount, 0.45);
+  return stream;
 }

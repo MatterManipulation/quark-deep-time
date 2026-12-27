@@ -134,6 +134,8 @@ export const WORLDS: readonly {
   noon: number;
   /** Radians an hour of ours. */
   moves: number;
+  /** The innermost go round in this many ticks of their own, so that they are seen to creep. */
+  lap?: number;
   /** How much further it has come by late evening. */
   later?: number;
   from: number;
@@ -173,11 +175,22 @@ export const WORLDS: readonly {
     size: 0.008,
     kind: "ice",
   },
-  { out: 0.13, noon: 2.4, moves: 0.2, from: 13, grown: 17, mass: 2e-5, size: 0.005, kind: "rock" },
+  {
+    out: 0.13,
+    noon: 2.4,
+    moves: 0.2,
+    lap: 36000,
+    from: 13,
+    grown: 17,
+    mass: 2e-5,
+    size: 0.005,
+    kind: "rock",
+  },
   {
     out: 0.075,
     noon: 3.6,
     moves: 0.26,
+    lap: 16000,
     from: 13.5,
     grown: 17.5,
     mass: 1e-5,
@@ -194,12 +207,16 @@ export interface World extends Gatherer {
   kind: Kind;
   grown: number;
 }
-export const worldsAt = (age: number): World[] =>
-  WORLDS.map(({ out, noon, moves, later = 0, from, grown, mass, size, kind }) => {
+export const worldsAt = (age: number, tick: number): World[] =>
+  WORLDS.map(({ out, noon, moves, lap, later = 0, from, grown, mass, size, kind }) => {
     const by = grownBy(age, from, grown);
     return {
       out,
-      turn: noon + moves * (age - 12) + later * grownBy(age, 16.5, 21.5),
+      turn:
+        noon +
+        moves * (age - 12) +
+        later * grownBy(age, 16.5, 21.5) +
+        (lap ? ((tick % lap) / lap) * Math.PI * 2 : 0),
       mass: mass * by * by,
       size,
       kind,
@@ -212,7 +229,7 @@ const parted = curve([8.6, 0], [10, 0.35], [13, 0.75], [16, 1.05], [18, 1.3]);
 
 const broken = curve([13.6, 0], [15.4, 1], [18.2, 1], [19.5, 0]);
 
-export const discAt = (age: number): DiscState => ({
+export const discAt = (age: number, tick: number): DiscState => ({
   much: disc.much(age),
   puffed: disc.puffed(age),
   stirred: disc.stirred(age),
@@ -221,7 +238,7 @@ export const discAt = (age: number): DiscState => ({
   parted: parted(age),
   broken: broken(age),
   // Once the gas is gone there is nothing left for a world to wake.
-  worlds: worldsAt(age)
+  worlds: worldsAt(age, tick)
     .map((world) => ({ ...world, mass: world.mass * (1 - grownBy(age, 18.6, 20.4)) }))
     .filter(({ mass }) => mass > 3e-5),
 });

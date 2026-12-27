@@ -186,6 +186,10 @@ function wakeAt(out: number, world: number): number {
   return (-Math.sign(x - 1) / h) * lag;
 }
 
+/** How far the disc goes round in a tick at a place, in radians, seen from where we are, for
+ * we go round too: what is further in overtakes. */
+export const roundAt = (out: number) => PACE * ((out + 0.05) ** -1.5 - 1);
+
 export function makeMap() {
   const map = new Float32Array((RINGS + 1) * TURNS * HOLDS);
   /** For each turn, how high the star's light passes and the dust reaches, as an angle, at
@@ -216,8 +220,7 @@ export function makeMap() {
         0.986 ** ((Math.sqrt(outOf(ring + 1)) - Math.sqrt(outOf(ring))) * ROOTS_A_RING);
       const out = Math.max(0.002, outOf(ring));
       const small = out > 0.42 ? even : fine;
-      // Seen from where we are, which goes round too.
-      const kepler = PACE * ((out + 0.05) ** -1.5 - 1);
+      const kepler = roundAt(out);
       const trails = TRAILS * Math.log(out + 0.03);
       const h0 = PUFF * out ** FLARE * state.puffed;
       const edge = 1 - smooth(state.outer * 0.7, state.outer * 1.35, out);

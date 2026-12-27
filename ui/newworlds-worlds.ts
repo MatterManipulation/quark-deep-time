@@ -1,6 +1,6 @@
 import type { Kind } from "./newworlds-day.ts";
 import { lump } from "./newworlds-grain.ts";
-import { weatherAt } from "./newworlds-weather.ts";
+import { weatherAt, windsAt } from "./newworlds-weather.ts";
 import { smooth } from "./scene-noise.ts";
 import type { Steps } from "./steps.ts";
 
@@ -37,7 +37,11 @@ export interface Body {
   day: number;
   /** Whether it is all gas. */
   banded?: boolean;
+  /** When it is seen: its clouds drift, and what is molten churns. */
+  tick?: number;
 }
+/** How long molten rock takes to churn once round, in ticks. */
+const CHURNS = 19000;
 
 /** Draws a solid world lit by the star at `star`, which is farther off than it: what faces
  * us is mostly its night. */
@@ -57,6 +61,7 @@ export function* drawBody(plate: Plate, star: { x: number; y: number }, body: Bo
     day: ours,
     banded,
     storm = 0,
+    tick = 0,
   } = body;
   if (size < 0.4 || there <= 0) return;
   const reach = size * (1.02 + 0.62 * lumpy + 0.2 * air) + 2;
@@ -65,6 +70,9 @@ export function* drawBody(plate: Plate, star: { x: number; y: number }, body: Bo
   const aside = Math.sqrt(1 - ours * ours);
   const [lx, ly, lz] = [(sx / far) * aside, (sy / far) * aside, ours];
   const [ct, st] = [Math.cos(turned), Math.sin(turned)];
+  const winds = windsAt(tick);
+  const churned = ((tick % CHURNS) / CHURNS) * Math.PI * 2;
+  const [cc, sc] = [Math.cos(churned), Math.sin(churned)];
   for (let y = Math.max(0, Math.floor(cy - reach)); y < Math.min(height, cy + reach); y++) {
     if (y % ROWS === 0) yield;
     for (let x = Math.max(0, Math.floor(cx - reach)); x < Math.min(width, cx + reach); x++) {
@@ -109,7 +117,9 @@ export function* drawBody(plate: Plate, star: { x: number; y: number }, body: Bo
       let own = day * (0.78 + 0.2 * coarse + (0.22 + 0.3 * lumpy) * rough);
       let tone = hue + 0.05 * coarse;
       if (air > 0) {
-        const [full, shade] = weatherAt(px, ny, pz, storm, size > 60 ? 5 : 3);
+        // Its night hides the weather.
+        const [full, shade] =
+          day > 0 ? weatherAt(px, ny, pz, storm, size > 60 ? 5 : 3, winds) : [0, 0];
         // Low sun lights the air itself, a little red.
         const low = smooth(0.5, 0.05, bare) * 0.12;
         own += (day * full - own) * air;
@@ -136,10 +146,10 @@ export function* drawBody(plate: Plate, star: { x: number; y: number }, body: Bo
         } else {
           // Seas of molten rock show between rafts of crust, brightest where they well up.
           const deep =
-            0.8 * of(2.3, bend * 1.6, bend) +
-            0.6 * of(4.7, bend * 2) +
-            0.36 * of(10, bend) +
-            0.24 * of(21) +
+            0.8 * of(2.3, bend * 1.6 + 1.5 * cc, bend + 1.5 * sc) +
+            0.6 * of(4.7, bend * 2 - 3 * sc, 3 * cc) +
+            0.36 * of(10, bend - 6 * cc, 6 * sc) +
+            0.24 * of(21, 12 * sc, 12 * cc) +
             0.15 * of(43);
           const rises = smooth(0.05 - 0.3 * hot, 1.15 - 0.3 * hot, deep);
           const seam =
