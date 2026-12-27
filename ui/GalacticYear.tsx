@@ -2,6 +2,7 @@ import type { BackgroundProps } from "@matter/sdk/window";
 import { pixelArt } from "@matter/ui";
 import { useEffect, useMemo, useRef } from "react";
 import { createGalaxy, PIXEL } from "./galaxy-art.ts";
+import { useSettled } from "./settled.ts";
 import { createStarfield } from "./starfield.ts";
 
 const SEED = 0x5ca1ab1e;
@@ -25,12 +26,13 @@ export function GalacticYear({
 }: BackgroundProps) {
   const starCanvas = useRef<HTMLCanvasElement>(null);
   const galaxyCanvas = useRef<HTMLCanvasElement>(null);
-  const titleRowEnd = titleRow.right;
-  const width = Math.ceil(viewport.width / PIXEL);
-  const height = Math.ceil(viewport.height / PIXEL);
+  const { size, changed } = useSettled(viewport, compact, titleRow.right);
+  const titleRowEnd = size.end;
+  const width = Math.ceil(size.width / PIXEL);
+  const height = Math.ceil(size.height / PIXEL);
   // Both canvases centered on the stage, on one grid of art pixels.
-  const left = Math.floor((viewport.width - width * PIXEL) / 2);
-  const top = Math.floor((viewport.height - height * PIXEL) / 2);
+  const left = Math.floor((size.width - width * PIXEL) / 2);
+  const top = Math.floor((size.height - height * PIXEL) / 2);
   const skyWidth = Math.max(width, Math.ceil(window.screen.width / PIXEL));
   const skyHeight = Math.max(height, Math.ceil(window.screen.height / PIXEL));
   const stars = useMemo(
@@ -99,7 +101,12 @@ export function GalacticYear({
       />
       <canvas
         ref={galaxyCanvas}
-        style={{ left, top, width: width * PIXEL, height: height * PIXEL }}
+        style={{
+          objectFit: "cover",
+          ...(changed
+            ? { inset: 0, width: "100%", height: "100%" }
+            : { left, top, width: width * PIXEL, height: height * PIXEL }),
+        }}
       />
     </div>
   );

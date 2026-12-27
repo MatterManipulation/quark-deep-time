@@ -1,7 +1,8 @@
 import type { BackgroundProps, ThemePalette } from "@matter/sdk/window";
 import type { pixelArt } from "@matter/ui";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { quietScene } from "./quiet-scene.ts";
+import { useSettled } from "./settled.ts";
 import { SMALL_PIXEL, smallStage } from "./small-stage.ts";
 
 /** A whole stage painted as one picture, which may follow the time of day. */
@@ -28,26 +29,9 @@ type MakeScene = (
 /** CSS pixels per art pixel. */
 const PIXEL = 3;
 
-/** How long a new size holds before the scene is made again for it, in milliseconds. */
-const SETTLES = 200;
 /** How often the light moves on with motion reduced, in milliseconds: Matter's clock
  * takes no steps then. */
 const MOVES_ON = 10 * 60_000;
-
-/** The size a scene is made for: the stage's, once it has stopped changing. On a phone
- * the keyboard only covers the scene's foot. */
-function useSettled(viewport: BackgroundProps["viewport"], compact: boolean) {
-  const { width, height } = viewport;
-  const [size, setSize] = useState({ width, height });
-  const covered = compact && width === size.width && height < size.height;
-  const changed = !covered && (width !== size.width || height !== size.height);
-  useEffect(() => {
-    if (!changed) return;
-    const timer = setTimeout(() => setSize({ width, height }), SETTLES);
-    return () => clearTimeout(timer);
-  }, [changed, width, height]);
-  return { size, changed };
-}
 
 /** A background that shows the scene `make` makes, a module's own function, sized to
  * the window. It is painted when the scene says it changed; with motion reduced, only
@@ -109,12 +93,14 @@ export function SceneStage({
     <div className="deep-time-stage" aria-hidden="true">
       <canvas
         ref={canvas}
-        // While the window is being resized, the scene it had is stretched to cover it.
-        style={
-          changed
-            ? { inset: 0, width: "100%", height: "100%", objectFit: "cover" }
-            : { left: 0, top: 0, width: width * pixel, height: height * pixel }
-        }
+        // From the first change of size until the scene for the new one is ready, the scene it
+        // had covers the stage.
+        style={{
+          objectFit: "cover",
+          ...(changed
+            ? { inset: 0, width: "100%", height: "100%" }
+            : { left: 0, top: 0, width: width * pixel, height: height * pixel }),
+        }}
       />
     </div>
   );

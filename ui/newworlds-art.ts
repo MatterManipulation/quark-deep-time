@@ -45,8 +45,9 @@ const ROUND = 288;
  * many milliseconds a tick, as nothing else is due then, and the coarser one melts into it
  * over this many ticks: some three seconds in all. */
 const SHARPENS = { slice: 22, ticks: 4 } as const;
-/** The clock has jumped when the hour, or the tick, is this far from the last picture's. */
-const LEAP = { hours: 0.03, ticks: ROUND * 2 } as const;
+/** The clock has jumped when the hour, or the tick, is this far from the last picture's. The
+ * clock tells minutes, so the hour may lag by two of them. */
+const LEAP = { hours: 0.05, ticks: ROUND * 2 } as const;
 /** The disc is followed by one sight for this many pixels each way, and the soft cloud by
  * fewer; `soften` then takes the mean of this many of them each way. */
 const DISC = { cell: 2, mean: 2 } as const;

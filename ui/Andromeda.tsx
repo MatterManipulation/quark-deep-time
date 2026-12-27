@@ -1,6 +1,7 @@
 import type { BackgroundProps } from "@matter/sdk/window";
 import { useEffect, useMemo, useRef } from "react";
 import { createAndromeda, PIXEL } from "./andromeda-art.ts";
+import { useSettled } from "./settled.ts";
 
 /** When Matter's window started: the sky starts from today's then. */
 const STARTED = Date.now();
@@ -13,11 +14,12 @@ export function Andromeda({ palette, viewport, titleRow, compact, still, clock }
   const canvas = useRef<HTMLCanvasElement>(null);
   /** Whether any sky has been shown yet. */
   const isUp = useRef(false);
-  const titleRowEnd = titleRow.right;
-  const width = Math.ceil(viewport.width / PIXEL);
-  const height = Math.ceil(viewport.height / PIXEL);
-  const left = Math.floor((viewport.width - width * PIXEL) / 2);
-  const top = Math.floor((viewport.height - height * PIXEL) / 2);
+  const { size, changed } = useSettled(viewport, compact, titleRow.right);
+  const titleRowEnd = size.end;
+  const width = Math.ceil(size.width / PIXEL);
+  const height = Math.ceil(size.height / PIXEL);
+  const left = Math.floor((size.width - width * PIXEL) / 2);
+  const top = Math.floor((size.height - height * PIXEL) / 2);
   const sky = useMemo(
     () =>
       createAndromeda({
@@ -54,7 +56,15 @@ export function Andromeda({ palette, viewport, titleRow, compact, still, clock }
   }, [sky, still, clock]);
   return (
     <div className="deep-time-stage" aria-hidden="true">
-      <canvas ref={canvas} style={{ left, top, width: width * PIXEL, height: height * PIXEL }} />
+      <canvas
+        ref={canvas}
+        style={{
+          objectFit: "cover",
+          ...(changed
+            ? { inset: 0, width: "100%", height: "100%" }
+            : { left, top, width: width * PIXEL, height: height * PIXEL }),
+        }}
+      />
     </div>
   );
 }
