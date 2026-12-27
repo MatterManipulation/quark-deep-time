@@ -8,10 +8,14 @@ import { beatAt, lensAt, type Moment, momentAt } from "./supernova-day.ts";
 import { shineDust, shineSmoke, WINDS } from "./supernova-dust.ts";
 import { ejectaInSteps } from "./supernova-ejecta.ts";
 import { fireballInSteps, shineFireball } from "./supernova-fireball.ts";
-import { shineHeart } from "./supernova-heart.ts";
+import { glintsOf } from "./supernova-glints.ts";
+import { CELL, glowOf } from "./supernova-glow.ts";
+import { shineHeart, type Wind, windOf } from "./supernova-heart.ts";
 import { hasPaperFire, inksOf } from "./supernova-inks.ts";
 import { knotsOf } from "./supernova-knots.ts";
-import { nestAt, shineBorn, shineNest } from "./supernova-nest.ts";
+import { flickerBorn, nestAt, shineBorn, shineNest } from "./supernova-nest.ts";
+import { value3 } from "./supernova-noise.ts";
+import { runsOf } from "./supernova-runs.ts";
 import {
   BLUE,
   KINDS,
@@ -26,6 +30,7 @@ import {
 } from "./supernova-sheet.ts";
 import { shockInSteps } from "./supernova-shock.ts";
 import { skyInSteps } from "./supernova-sky.ts";
+import { type Ball, starsOf } from "./supernova-stars.ts";
 
 /** The next picture's light is gathered over so many ticks, while the last one is painted:
  * fewer when there is little to gather, and ten seconds at the most. */
@@ -34,12 +39,14 @@ const ROUND = { least: 28, most: 80 } as const;
 const LOAD = 12000;
 /** The clock has jumped when the hour, or the tick, is this far from the last picture's. */
 const LEAP = { hours: 0.025, ticks: ROUND.most * 2 } as const;
-/** The clock's hour moves on once a minute. Each picture goes this share of the way to it,
- * so that nothing lurches. */
-const FOLLOWS = 0.5;
+/** The clock's hour moves on once a minute. The pictures follow it at an even pace, so that nothing
+ * lurches: by so many hours a tick at the most, a little faster than time goes. */
+const FOLLOWS = 1.15 / 28800;
 /** How long the scene is prepared for at a time, in milliseconds: half a frame. */
 const SLICE = 8;
-const TILE = 8;
+const TILE = CELL;
+/** How many of a tile's pixels are painted anew each tick where the pulsar's wind blows. */
+const BLOWS = 4;
 /** How many ticks the filaments take to work once to and fro, and the ripples to run
  * once round. */
 const [WORKS, RUNS] = [2200, 2600] as const;
@@ -85,6 +92,8 @@ interface Aim {
   hour: number;
   moment: Moment;
   lens: Lens;
+  wind: Wind;
+  ball: Ball;
   parts: Part[];
   heavy: number;
   /** How many ticks it is spread over. */
@@ -113,13 +122,33 @@ export function createSupernova(
     Math.floor(k / TILE),
   ]).sort((a, b) => pixelArt.threshold(...a) - pixelArt.threshold(...b));
 
-  const knots = knotsOf(width, height, words, ink);
+  const glow = glowOf(width, height);
+  /** The pulsar's wind as it blows now. */
+  let blows: { wind: Wind; tick: number } | undefined;
+  /** How much of its light a pixel gives now. */
+  const muchAt = (x: number, y: number) =>
+    glow.at(x, y) * (1 + (blows?.wind.at(x, y, blows.tick) ?? 0));
+  const glints = glintsOf(width, height, words, ink, muchAt);
+  const knots = knotsOf(width, height);
+  const runs = runsOf(width, height);
+  const stars = keep(function* () {
+    return starsOf((yield* sky.steps()).stars, width);
+  });
   const spot = new Float32Array(KINDS);
-  /** What moves too fast for a picture at a time: knots, and the pulsar's beat. */
-  const liven = (tick: number, { moment, lens }: Aim) => {
-    knots(shown, tick, Math.min(1, moment.ejecta + moment.shock));
+  /** What moves too fast for a picture at a time: stars that glow, light that runs along the
+   * gas, knots, the pulsar's wind and its beat. */
+  const liven = (tick: number, { moment, lens, wind, ball }: Aim) => {
+    blows = { wind, tick };
+    blow(blows);
+    stars.get()(shown, tick, ball, glints);
+    runs.draw(shown, tick, ball, glints);
+    knots(shown, tick, Math.min(1, moment.ejecta + moment.shock), glints);
+    if (moment.born > 0.01) flickerBorn(moment, tick, nestAt(moment, lens, width, unit), glints);
+    glints.paint(shown);
     if (moment.pulsar <= 0.01) return;
-    const beat = 0.72 + 0.28 * Math.cos(beatAt(tick, BEATS));
+    // Not every beat is as strong.
+    const beat =
+      0.75 + (0.25 + 0.4 * value3(tick / 31, 0.5, 0.5, 194)) * Math.cos(beatAt(tick, BEATS));
     const { wide, light } = shown.levels[0] as Level;
     const [left, top] = [Math.round(lens.x), Math.round(lens.y)];
     for (let y = Math.max(0, top - GLARE); y <= Math.min(height - 1, top + GLARE); y++)
@@ -128,7 +157,7 @@ export function createSupernova(
         const gives = (3.4 * moment.pulsar * beat) / (1 + (far / 1.15) ** 3);
         spot.set(light.subarray((y * wide + x) * KINDS, (y * wide + x + 1) * KINDS));
         spot[BLUE] = (spot[BLUE] as number) + gives;
-        words[y * width + x] = ink(spot, 0, pixelArt.threshold(x, y));
+        words[y * width + x] = ink(spot, 0, pixelArt.threshold(x, y), muchAt(x, y));
       }
   };
 
@@ -165,7 +194,7 @@ export function createSupernova(
         const [finest, ...coarser] = coming.levels as [Level, ...Level[]];
         for (let y = from; y < to; y++)
           finest.light.set(
-            behind.subarray(y * width * KINDS, (y + 1) * width * KINDS),
+            behind.light.subarray(y * width * KINDS, (y + 1) * width * KINDS),
             y * finest.wide * KINDS,
           );
         for (const { light, high, wide } of coarser)
@@ -265,7 +294,7 @@ export function createSupernova(
       parts.push({
         steps: high,
         heavy: wide * 2,
-        shine: (from, to) => shineHeart(from, to, m, tick, lens, unit, coming),
+        shine: (from, to) => shineHeart(from, to, m, lens, unit, coming),
       });
     }
     if (m.shock > 0.01) {
@@ -288,7 +317,7 @@ export function createSupernova(
       parts.push({
         steps: high,
         heavy: wide * 5,
-        shine: (from, to) => shineNest(from, to, m, place, coming),
+        shine: (from, to) => shineNest(from, to, m, tick, place, coming),
       });
       parts.push({ steps: 1, heavy: 2000, shine: () => shineBorn(m, place, coming) });
     }
@@ -309,7 +338,14 @@ export function createSupernova(
     const round = Math.round(
       Math.min(ROUND.most, Math.max(ROUND.least, (heavy + size / 2) / LOAD)),
     );
-    return { tick, hour, moment, lens, parts, heavy, round };
+    const wind = windOf(moment, lens, unit);
+    // Nothing shines through the star, nor through the blast while it is one great fire.
+    const ball = {
+      x: lens.x,
+      y: lens.y,
+      radius: moment.solid > 0.1 ? moment.ball * unit * 1.08 : 0,
+    };
+    return { tick, hour, moment, lens, wind, ball, parts, heavy, round };
   };
   /** Gathers the light between two shares of the whole work. */
   const gather = ({ parts, heavy }: Aim, from: number, to: number) => {
@@ -323,14 +359,43 @@ export function createSupernova(
       before += own;
     }
   };
-  const paint = (from: number, to: number) => {
+  const paint = (from: number, to: number, tick: number, wind: Wind) => {
     const { wide, light } = shown.levels[0] as Level;
+    const { field, across } = glow;
     for (const [left, top] of order.slice(from, to)) {
       const dither = pixelArt.threshold(left, top);
-      for (let y = top; y < height; y += TILE)
-        for (let x = left; x < width; x += TILE)
-          words[y * width + x] = ink(light, (y * wide + x) * KINDS, dither);
+      // Every pixel of this turn lies at the same place between those the glow is known for.
+      const [fx, fy] = [left / CELL, top / CELL];
+      const [a, b, c, d] = [(1 - fx) * (1 - fy), fx * (1 - fy), (1 - fx) * fy, fx * fy];
+      for (let y = top, row = 0; y < height; y += TILE, row += across) {
+        const isBlown = y >= wind.top && y < wind.foot;
+        for (let x = left, i = row; x < width; x += TILE, i++) {
+          let much =
+            a * (field[i] as number) +
+            b * (field[i + 1] as number) +
+            c * (field[i + across] as number) +
+            d * (field[i + across + 1] as number);
+          if (isBlown && x >= wind.left && x < wind.right) much *= 1 + wind.at(x, y, tick);
+          words[y * width + x] = ink(light, (y * wide + x) * KINDS, dither, much);
+        }
+      }
     }
+  };
+  /** Paints the pulsar's wind anew, a few of each tile's pixels at a time. */
+  const blow = ({ wind, tick }: { wind: Wind; tick: number }) => {
+    const { wide, light } = shown.levels[0] as Level;
+    const first = (((tick * BLOWS) % order.length) + order.length) % order.length;
+    const next = (from: number, by: number) => from + ((((by - from) % TILE) + TILE) % TILE);
+    for (const [left, top] of order.slice(first, first + BLOWS))
+      for (let y = next(Math.max(0, wind.top), top); y < Math.min(height, wind.foot); y += TILE)
+        for (let x = next(Math.max(0, wind.left), left); x < Math.min(width, wind.right); x += TILE)
+          if (wind.reaches(x, y))
+            words[y * width + x] = ink(
+              light,
+              (y * wide + x) * KINDS,
+              pixelArt.threshold(x, y),
+              muchAt(x, y),
+            );
   };
   /** What the light being gathered is for, and what the last picture was of. */
   let aim: Aim | undefined;
@@ -350,15 +415,16 @@ export function createSupernova(
 
   function* begin(tick: number): Steps<void> {
     for (const part of [face, fireball, ejecta, shock]) yield* part.steps();
-    yield* sky.steps();
+    yield* stars.steps();
     const now = aimAt(tick, hourAt(tick));
     for (let k = 0; k < 64; k++) {
       gather(now, k / 64, (k + 1) / 64);
       yield;
     }
     turnOver(now);
+    glow.moveOn(tick, true);
     for (let k = 0; k < order.length; k++) {
-      paint(k, k + 1);
+      paint(k, k + 1, tick, now.wind);
       yield;
     }
     aim = now;
@@ -381,18 +447,26 @@ export function createSupernova(
         aim = aimAt(tick, hour, still);
         gather(aim, 0, 1);
         turnOver(aim);
-        paint(0, order.length);
-        liven(still ? 0 : tick, aim);
+        const now = still ? 0 : tick;
+        glow.moveOn(now, true);
+        glints.forget();
+        runs.forget();
+        paint(0, order.length, now, aim.wind);
+        liven(now, aim);
         [done, held] = [0, still];
         return true;
       }
       if (done === 0) {
-        const last = (aim as Aim).hour;
-        aim = aimAt(tick, (last + FOLLOWS * later(hour, last) + 24) % 24);
+        // It will be seen once it is gathered, and so it is of that moment.
+        const { tick: before, hour: last, round } = aim as Aim;
+        const most = FOLLOWS * Math.max(0, tick + round - before);
+        const goes = Math.max(-most, Math.min(most, later(hour, last)));
+        aim = aimAt(tick + round, (last + goes + 24) % 24);
       }
       const now = aim as Aim;
       const share = (part: number) => Math.floor((order.length * part) / now.round);
-      paint(share(done), share(done + 1));
+      glow.moveOn(tick, false);
+      paint(share(done), share(done + 1), tick, (seen as Aim).wind);
       gather(now, done / now.round, (done + 1) / now.round);
       done++;
       if (done === now.round) {

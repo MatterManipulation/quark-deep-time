@@ -1,6 +1,7 @@
 import { smooth } from "./scene-noise.ts";
 import type { Moment } from "./supernova-day.ts";
-import { noise3, slope } from "./supernova-noise.ts";
+import type { Glints } from "./supernova-glints.ts";
+import { noise3, slope, value3 } from "./supernova-noise.ts";
 import {
   BLUE,
   EMBER,
@@ -67,6 +68,13 @@ export function nestAt({ hour, nest }: Moment, { x, y }: Lens, width: number, un
 }
 type Place = ReturnType<typeof nestAt>;
 
+/** So young a star shines unsteadily. How many ticks its light, and with it the cloud's, takes to
+ * wax or wane, and by how much; and the same for the quick flicker of the star alone. */
+const WAXES = { ticks: 380, much: 0.95 } as const;
+const FLICKERS = { ticks: 17, much: 0.9 } as const;
+const waxesAt = (tick: number, star: number) =>
+  1 + WAXES.much * value3(tick / WAXES.ticks, star * 7.31 + 0.5, 0.5, 192);
+
 const litAt = (born: number, at: number) => smooth(at * 0.8, at * 0.8 + 0.2, born);
 
 /** The cloud in the light of the stars in it, on rows `from` to `to` of the second level. */
@@ -74,13 +82,16 @@ export function shineNest(
   from: number,
   to: number,
   { born }: Moment,
+  tick: number,
   place: Place,
   { levels }: Light,
 ) {
   const { wide, by, light } = levels[1] as Level;
-  const stars = BORN.map((star) => ({ ...star, gives: star.bright * litAt(born, star.at) })).filter(
-    ({ gives }) => gives > 0,
-  );
+  const stars = BORN.map((star, k) => ({
+    ...star,
+    gives: star.bright * litAt(born, star.at),
+    waxes: waxesAt(tick, k),
+  })).filter(({ gives }) => gives > 0);
   for (let row = from; row < to; row++)
     for (let k = 0; k < wide; k++) {
       const x = (k * by - place.x) / place.size;
@@ -91,12 +102,14 @@ export function shineNest(
       for (const z of DEPTHS) {
         let warm = 0;
         let cool = 0;
+        let waxes = 0;
         for (let own = 0; own < stars.length; own++) {
           const star = stars[own] as (typeof stars)[number];
           const dx = x - star.x;
           const dy = y - star.y;
           const dz = z - star.z;
           const gives = (star.gives * 0.013) / (0.055 + dx * dx + dy * dy + dz * dz) ** 1.5;
+          waxes += gives * star.waxes;
           if (star.blue) cool += gives;
           else warm += gives;
         }
@@ -106,7 +119,8 @@ export function shineNest(
         const thick = smooth(-0.12, 0.8, cloud) ** 1.25;
         // Near a hot star the gas scatters its blue; farther off it glows by itself, red.
         const near = smooth(0.12, 0.7, cool);
-        const shines = open * thick * reaches;
+        // Its light comes and goes with theirs, but what colour it is does not.
+        const shines = (open * thick * reaches * waxes) / (warm + cool);
         light[at + EMBER] =
           (light[at + EMBER] as number) + shines * (warm * 0.7 + cool * (1 - near) * 1.7);
         light[at + GOLD] =
@@ -154,6 +168,24 @@ export function shineBorn({ born }: Moment, place: Place, { width, height, level
         if (far > 1 || far < 0.24 || Math.abs(far - 0.62) < 0.09) continue;
         const gives = lit * 2.6 * (1.15 - far);
         add(x + i, y + j, far < 0.62 ? GOLD : EMBER, gives);
+      }
+  }
+}
+
+/** The flicker of the new stars, from one tick to the next. */
+export function flickerBorn({ born }: Moment, tick: number, place: Place, glints: Glints) {
+  for (const [k, star] of BORN.entries()) {
+    const lit = litAt(born, star.at);
+    if (lit <= 0) continue;
+    const [x, y] = [place.x + star.x * place.size, place.y + star.y * place.size];
+    const reach = 4 + 9 * star.bright;
+    // It only ever adds light, or the cloud round the star would darken into a disc.
+    const flickers =
+      FLICKERS.much * smooth(-0.4, 0.5, value3(tick / FLICKERS.ticks, k * 5.17 + 0.5, 0.5, 193));
+    for (let py = Math.floor(y - reach); py <= y + reach; py++)
+      for (let px = Math.floor(x - reach); px <= x + reach; px++) {
+        const far = Math.hypot(px + 0.5 - x, py + 0.5 - y) / reach;
+        if (far < 1) glints.swell(px, py, lit * flickers * (1 - far) ** 1.6);
       }
   }
 }

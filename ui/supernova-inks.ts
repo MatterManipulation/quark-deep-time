@@ -30,6 +30,9 @@ const deep = (color: string, much: number) => {
 };
 type Stop = readonly [at: number, color: readonly number[]];
 
+/** The colour of light at a place in `light`, of which so `much` is seen. */
+export type Ink = (light: Float32Array, at: number, dither: number, much: number) => number;
+
 /** Whether a light theme has the hues to draw fire with, and not only ink. */
 export const hasPaperFire = (palette: ThemePalette) =>
   palette.mode === "light" &&
@@ -39,7 +42,7 @@ export const hasPaperFire = (palette: ThemePalette) =>
 /** How the four lights become a theme's inks: iron, calcium and sulphur burn in its fire,
  * oxygen in its sea colour, and the light of the pulsar in its blue. Where they meet they
  * pass through cream, as they do in the photographs. */
-export function inksOf(palette: ThemePalette, small: boolean) {
+export function inksOf(palette: ThemePalette, small: boolean): Ink {
   const dark = palette.mode === "dark";
   const burnsOnPaper = hasPaperFire(palette);
   const { background, darker_background: ground, bright_foreground: words } = palette;
@@ -111,11 +114,11 @@ export function inksOf(palette: ThemePalette, small: boolean) {
   const empty = pack(base);
   const [ground0, ground1, ground2] = base;
   const [cream0, cream1, cream2] = cream;
-  return (light: Float32Array, at: number, dither: number): number => {
-    const a = light[at + EMBER] as number;
-    const b = light[at + GOLD] as number;
-    const c = light[at + SEA] as number;
-    const d = light[at + BLUE] as number;
+  return (light, at, dither, much) => {
+    const a = (light[at + EMBER] as number) * much;
+    const b = (light[at + GOLD] as number) * much;
+    const c = (light[at + SEA] as number) * much;
+    const d = (light[at + BLUE] as number) * much;
     const sum = a + b + c + d;
     if (sum <= UNSEEN) return empty;
     const full = 1 - Math.exp(UNSEEN - sum);

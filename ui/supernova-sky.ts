@@ -2,12 +2,18 @@ import { pixelArt } from "@matter/ui";
 import { smooth, sweep } from "./scene-noise.ts";
 import type { Steps } from "./steps.ts";
 import { BLUE, EMBER, GOLD, KINDS, SEA } from "./supernova-sheet.ts";
+import type { Star } from "./supernova-stars.ts";
 
 /** One star to this many pixels. */
 const APART = 240;
 
+export interface Sky {
+  light: Float32Array;
+  stars: Star[];
+}
+
 /** The sky behind: stars, and the faint light of the galaxy it all happens in. */
-export function* skyInSteps(width: number, height: number): Steps<Float32Array> {
+export function* skyInSteps(width: number, height: number): Steps<Sky> {
   const sky = new Float32Array(width * height * KINDS);
   const unit = Math.sqrt(width * height);
   for (let y = 0; y < height; y++) {
@@ -31,12 +37,14 @@ export function* skyInSteps(width: number, height: number): Steps<Float32Array> 
     const at = (Math.floor(y) * width + Math.floor(x)) * KINDS + kind;
     sky[at] = (sky[at] as number) + light;
   };
+  const stars: Star[] = [];
   const many = Math.round((width * height) / APART);
   for (let k = 0; k < many; k++) {
     const [x, y, size, hue] = [next() * width, next() * height, next(), next()];
     const kind = hue < 0.5 ? BLUE : hue < 0.62 ? SEA : hue < 0.92 ? GOLD : EMBER;
     const bright = 0.12 + 1.5 * size ** 9;
     add(x, y, kind, bright);
+    stars.push({ x, y, kind, bright });
     if (size < 0.965) continue;
     for (const [dx, dy] of [
       [1, 0],
@@ -48,5 +56,5 @@ export function* skyInSteps(width: number, height: number): Steps<Float32Array> 
       if (size > 0.985) add(x + dx * 2, y + dy * 2, kind, bright * 0.16);
     }
   }
-  return sky;
+  return { light: sky, stars };
 }
