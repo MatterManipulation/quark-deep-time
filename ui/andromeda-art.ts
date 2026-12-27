@@ -5,7 +5,6 @@ import { createLife } from "./andromeda-life.ts";
 import { lightOf } from "./andromeda-light.ts";
 import { collisionLabel, collisionTime } from "./andromeda-model.ts";
 import { CROSS } from "./andromeda-sky.ts";
-import { finish } from "./andromeda-tide.ts";
 import { captionLines, paintText } from "./glyphs.ts";
 import { stageOf } from "./stage.ts";
 
@@ -34,6 +33,9 @@ export interface Andromeda {
    * until the first picture is whole. `whole` finishes it at once, for a sky that
    * then stands still. */
   draw(tick: number, whole?: boolean): boolean;
+  /** Does a few milliseconds of what a `whole` draw at `tick` would do at once, and
+   * says whether there is more. */
+  prepare(tick: number): boolean;
 }
 
 export function createAndromeda(scene: {
@@ -41,7 +43,6 @@ export function createAndromeda(scene: {
   /** The stage, in art pixels. */
   width: number;
   height: number;
-  started: number;
   /** Where the title row's room ends, in CSS pixels from the stage's left. */
   titleRowEnd: number;
   /** Matter's page is compact: its one row holds the window's head, and the
@@ -54,7 +55,7 @@ export function createAndromeda(scene: {
    * Not, unless said. */
   replaces?: boolean;
 }): Andromeda {
-  const { palette, width, height, started, titleRowEnd, compact, tickMs, replaces } = scene;
+  const { palette, width, height, titleRowEnd, compact, tickMs, replaces } = scene;
   const stage = stageOf(width, height, PIXEL);
   const count = width * height;
   const data = new Uint8ClampedArray(count * 4);
@@ -68,6 +69,8 @@ export function createAndromeda(scene: {
   let making = new Uint32Array(count);
   let work: Generator<void, void> | undefined;
   let done = false;
+  /** Whether it is done in a hurry, with a share of the stars. */
+  let rushed = false;
   /** The time the work is for, how many parts it has taken, and the last took. */
   let [aim, parts, usual] = [Number.NaN, 0, ROUND];
   /** Whether the clock has jumped and the work is to catch up. */
@@ -86,7 +89,7 @@ export function createAndromeda(scene: {
   const settle = () => {
     [ready, making] = [making, ready];
     shine = sky.bright.map(({ x, y }) => clear(y * width + x));
-    // The first comes up at once, and so does one the clock has jumped to; at midnight
+    // The first comes up at once, and so does one the clock has jumped to; at four
     // the new day's comes up over the old one's as any other does.
     const whole = jumped || !shown;
     life.settle(ready, lights(), whole);
@@ -106,6 +109,16 @@ export function createAndromeda(scene: {
       return Math.round(was + (value - was) * by);
     };
     words[at] = pack([channel(0, color[0]), channel(8, color[1]), channel(16, color[2])]);
+  };
+  /** Turns to the sky at `time`, whatever it was at. */
+  const begin = (time: number, hurry: boolean) => {
+    [aim, parts, done] = [time, 0, false];
+    work = paint(time, making, hurry);
+    rushed = hurry;
+  };
+  const step = () => {
+    done = work?.next().done === true;
+    parts++;
   };
   const spark = rgb(palette.mode === "dark" ? palette.bright_foreground : palette.background);
   const ground = rgb(palette.darker_background);
@@ -159,11 +172,18 @@ export function createAndromeda(scene: {
 
   return {
     pixels: { width, height, data },
+    prepare(tick) {
+      const time = collisionTime(tick * tickMs);
+      if (!work || rushed || aim !== time) begin(time, false);
+      const until = performance.now() + USUAL;
+      while (!done && performance.now() < until) step();
+      return !done;
+    },
     draw(tick, whole = false) {
-      const time = collisionTime(tick * tickMs, started);
+      const time = collisionTime(tick * tickMs);
       if (whole) {
-        aim = time;
-        finish(paint(time, making));
+        if (!work || rushed || aim !== time) begin(time, false);
+        while (!done) step();
         shown = false;
         settle();
       } else {
@@ -174,13 +194,8 @@ export function createAndromeda(scene: {
         last = tick;
         // A sky wanted for another time altogether is not finished first.
         if (leapt || !work) {
-          [aim, parts, done] = [time, 0, false];
-          work = paint(time, making);
+          begin(time, behind);
         }
-        const step = () => {
-          done = work?.next().done === true;
-          parts++;
-        };
         if (behind) {
           const until = performance.now() + (first && !replaces ? FIRST : HASTE);
           while (!done && performance.now() < until) step();
@@ -192,8 +207,9 @@ export function createAndromeda(scene: {
           return false;
         }
         if (done && (up >= ROUND || behind)) {
-          // Sheets worked out on the way make some rounds longer than most.
-          usual = Math.min(parts, 2 * ROUND);
+          // Sheets worked out on the way make some rounds longer than most, and the one
+          // that brings in the stars a hurry left out longer still.
+          usual = rushed ? 8 * ROUND : Math.min(parts, 2 * ROUND);
           behind = false;
           settle();
         }

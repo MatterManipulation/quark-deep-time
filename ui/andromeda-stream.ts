@@ -9,9 +9,9 @@ const { hash } = pixelArt;
  * round it. Its stars are followed one by one, as Triangulum's are, in the pull of
  * the new galaxy alone. */
 
-/** When it comes into sight, and how much slower it goes than it would, so that
- * it crosses the stage in an hour and not in ten minutes. */
-export const DWARF = { from: 10, pace: 0.21, stars: 16000 } as const;
+/** When it comes into sight, and how much slower it goes than it would: slow
+ * enough to be seen to drift and not to fly, though the night's story runs fast. */
+export const DWARF = { from: 9, pace: 0.12, stars: 16000 } as const;
 /** Billions of years of its own fall between two steps. */
 const STEP = 0.004;
 /** It starts `out` kiloparsecs off, at its farthest, going `across` at that many
@@ -125,7 +125,7 @@ function* flown(step: number): Generator<void, Flight> {
 
 /** How brightly the dwarf and its stream show at `time`, 0–1. */
 export const streamShows = (time: number) =>
-  smooth(DWARF.from, DWARF.from + 0.5, time) * (1 - 0.35 * smooth(20, 24, time));
+  smooth(DWARF.from, DWARF.from + 0.5, time) * (1 - 0.8 * smooth(18.5, 22.5, time));
 
 /** The dwarf at `time`: where its stars are, x, y and z of each; which of them it
  * still holds, and how large a share of them, 0–1; and its middle. */

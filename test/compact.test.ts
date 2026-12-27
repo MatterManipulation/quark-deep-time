@@ -16,7 +16,8 @@ const phone = (pixel: number) => ({
   titleRowEnd: 360,
   tickMs: 125,
 });
-const STARTED = new Date(2026, 10, 21, 9).getTime();
+/** Four in the morning, when both stand at today. */
+const STARTED = new Date(2026, 10, 21, 4).getTime();
 
 type Art = { pixels: { data: Uint8ClampedArray }; draw(tick: number, whole?: boolean): unknown };
 

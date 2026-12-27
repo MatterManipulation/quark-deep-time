@@ -18,12 +18,12 @@ interface Art {
   pixels: { data: Uint8ClampedArray };
   draw(tick: number, whole?: boolean): unknown;
 }
-const scene = { width: WIDTH, height: HEIGHT, started: STARTED, titleRowEnd: 0, tickMs: TICK_MS };
+const scene = { width: WIDTH, height: HEIGHT, titleRowEnd: 0, tickMs: TICK_MS };
 const arts = {
   Andromeda: (palette: typeof tokyoNight): Art =>
     createAndromeda({ ...scene, palette, compact: true }),
   "Galactic year": (palette: typeof tokyoNight): Art =>
-    createGalaxy({ ...scene, palette, compact: true }),
+    createGalaxy({ ...scene, started: STARTED, palette, compact: true }),
 };
 
 /** Half a minute of a picture that has settled: how far each pixel's light swings, the

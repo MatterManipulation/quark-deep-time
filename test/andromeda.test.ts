@@ -18,31 +18,42 @@ import {
   triangulum,
 } from "../ui/andromeda-tide.ts";
 import { gap, RADIUS, TODAY, viewAt } from "../ui/andromeda-view.ts";
+import { clockAt as clock, DAWN, whenAhead } from "./fixtures/clock.ts";
 import { tokyoNight } from "./fixtures/palettes.ts";
 
 /** Matter's clock: a step every 125 ms. */
 const TICK_MS = 125;
-const HOUR = 3_600_000;
 /** A 1440 × 888 window, in art pixels, with all of its title row to draw in, as on a Mac. */
 const STAGE = { width: 1440 / PIXEL, height: 888 / PIXEL, titleRowEnd: 1440, tickMs: TICK_MS };
 
-test("a day runs the collision from today when Matter starts, slower through the pass and the merger, and again each midnight", () => {
-  const started = new Date(2026, 9, 22, 0).getTime();
-  const at = (hours: number) => collisionTime(started + hours * HOUR, started);
-  expect(at(0)).toBe(0);
-  // A billion years an hour through the approach.
-  expect(at(2)).toBeCloseTo(2);
-  expect(at(3)).toBeCloseTo(3, 1);
-  // The pass and the merger, 3.75 to 6.2 billion years, take five hours or more.
-  expect(at(4)).toBeLessThan(3.8);
-  expect(at(9)).toBeLessThan(6.2);
-  // The whole story within the day, always going forward.
-  expect(at(23.9)).toBeGreaterThan(22);
-  for (let h = 0.25; h < 24; h += 0.25) expect(at(h)).toBeGreaterThan(at(h - 0.25));
-  // Still running at midnight, it starts again from today.
-  const midnight = new Date(2026, 9, 23).getTime();
-  expect(collisionTime(midnight, started)).toBe(0);
-  expect(collisionTime(midnight + 2 * HOUR, started)).toBeCloseTo(2);
+test("the clock tells the story: today at four in the morning, the pass at five in the afternoon, the merger at night", () => {
+  const at = (hour: number) => collisionTime(clock(hour));
+  expect(at(4)).toBe(0);
+  // Andromeda grows plainly over the working day, and fills the stage by three.
+  expect(across(at(13)) / across(at(9))).toBeGreaterThan(1.5);
+  expect(across(at(15))).toBeGreaterThan(1.1);
+  // The closest pass is just before five, and both are drawn out by half past.
+  expect(at(16.7)).toBeLessThan(3.87);
+  expect(at(17)).toBeGreaterThan(3.87);
+  expect(at(17.5)).toBeGreaterThan(4);
+  // That half hour takes its time.
+  expect(at(17.5) - at(17)).toBeLessThan(0.17);
+  // One galaxy before midnight, and an old one before the morning.
+  expect(at(21)).toBeLessThan(5.75);
+  expect(at(23)).toBeGreaterThan(7);
+  expect(at(27.9)).toBeGreaterThan(22.5);
+  // Our own band is on its way in by four in the afternoon, and not at three.
+  expect(at(15)).toBeLessThan(3.5);
+  expect(at(16)).toBeGreaterThan(3.68);
+  // It moves on within a minute too.
+  expect(collisionTime(clock(17) + 1000)).toBeGreaterThan(at(17));
+  // Always forward, at no hour in leaps, and the next day from today again.
+  for (let hour = 4.1; hour < 28; hour += 0.1) {
+    expect(at(hour)).toBeGreaterThan(at(hour - 0.1));
+    expect(at(hour) - at(hour - 0.1)).toBeLessThan(0.45);
+  }
+  expect(at(28)).toBe(0);
+  expect(at(41)).toBe(at(17));
 });
 
 test("the corner says in words how far ahead it stands", () => {
@@ -169,7 +180,7 @@ test("distant galaxies draw away as the universe expands, Andromeda's group apar
   for (let t = 1; t <= 24; t++) expect(expansion(t)).toBeGreaterThan(expansion(t - 1));
 });
 
-test("the final merger tangles, and leaves one ageing galaxy whose dust settles into a small flat disc and is gone by midnight", () => {
+test("the final merger tangles, and leaves one ageing galaxy whose dust settles into a small flat disc and is gone by the end", () => {
   expect(sceneAt(5.75).chaos).toBeCloseTo(1);
   expect(sceneAt(8).chaos).toBe(0);
   expect(sceneAt(5.5).lane).toBe(0);
@@ -207,7 +218,7 @@ test("the last dwarf comes in whole, and its stars end as a stream all the way r
   expect(around(DWARF.from + 0.2).filter((many) => many > 0).length).toBeLessThan(3);
   for (const many of around(20)) expect(many).toBeGreaterThan(DWARF.stars / 200);
   // None is lost: they all stay with the galaxy that took them in.
-  const far = outs(finish(dwarfAt(23.8)).at, [0, 0, 0]);
+  const far = outs(finish(dwarfAt(22.9)).at, [0, 0, 0]);
   expect(Math.max(...far)).toBeLessThan(90);
 });
 
@@ -221,34 +232,32 @@ test("two skies working out the dwarf's stars at once do not disturb each other"
   expect(finish(one).at).toEqual(alone);
 });
 
-test("from noon to midnight the new galaxy stays as bright as it was, and no two hours look alike", () => {
-  const started = new Date(2026, 9, 22, 0).getTime();
+test("through the night the new galaxy stays as bright as it was, and no two hours look alike", () => {
   const size = { width: 288, height: 180, titleRowEnd: 0, tickMs: TICK_MS, compact: true };
-  const sky = createAndromeda({ ...size, palette: tokyoNight, started });
-  const seen = (hour: number) => {
-    sky.draw(Math.floor((started + hour * HOUR) / TICK_MS), true);
+  const sky = createAndromeda({ ...size, palette: tokyoNight });
+  const seen = (gyr: number) => {
+    sky.draw(Math.floor(whenAhead(gyr) / TICK_MS), true);
     return sky.pixels.data.slice();
   };
   const light = (data: Uint8ClampedArray) => data.reduce((sum, value) => sum + value, 0);
-  const noon = light(seen(12));
-  let last = seen(13);
-  for (const hour of [15, 17, 19, 21, 23]) {
-    const now = seen(hour);
-    expect(light(now), `${hour} h`).toBeGreaterThan(0.97 * noon);
+  const first = light(seen(8));
+  let last = seen(9);
+  for (const gyr of [11, 13.5, 16, 19, 22]) {
+    const now = seen(gyr);
+    expect(light(now), `${gyr}`).toBeGreaterThan(0.97 * first);
     // Enough of the picture has changed by more than its grain.
     let changed = 0;
     for (let i = 0; i < now.length; i += 4)
       if ([0, 1, 2].some((k) => Math.abs((now[i + k] as number) - (last[i + k] as number)) > 8))
         changed++;
-    expect(changed, `${hour} h`).toBeGreaterThan(0.02 * (now.length / 4));
+    expect(changed, `${gyr}`).toBeGreaterThan(0.02 * (now.length / 4));
     last = now;
   }
 });
 
 test("today's sky has its brightest glow at Andromeda's heart, mid-stage, and a quiet title row", () => {
-  const started = new Date(2026, 9, 22, 9).getTime();
-  const sky = createAndromeda({ palette: tokyoNight, ...STAGE, started });
-  sky.draw(Math.floor(started / TICK_MS), true);
+  const sky = createAndromeda({ palette: tokyoNight, ...STAGE });
+  sky.draw(Math.floor(DAWN / TICK_MS), true);
   const { width, height, data } = sky.pixels;
   const brightness = (x: number, y: number) => {
     const at = (y * width + x) * 4;
@@ -264,15 +273,14 @@ test("today's sky has its brightest glow at Andromeda's heart, mid-stage, and a 
 });
 
 test("after the clock jumps, as when the computer wakes, the sky is soon the one for then", () => {
-  const started = new Date(2026, 9, 22, 0).getTime();
-  const size = { ...STAGE, width: 240, height: 200, palette: tokyoNight, started };
+  const size = { ...STAGE, width: 240, height: 200, palette: tokyoNight };
   const [woken, fresh, today] = [size, size, size].map(createAndromeda) as [
     Andromeda,
     Andromeda,
     Andromeda,
   ];
-  const later = Math.floor((started + 9 * HOUR) / TICK_MS);
-  for (const sky of [woken, today]) sky.draw(Math.floor(started / TICK_MS));
+  const later = Math.floor(clock(20) / TICK_MS);
+  for (const sky of [woken, today]) sky.draw(Math.floor(DAWN / TICK_MS));
   // A minute and a half on.
   for (let tick = 0; tick < 720; tick++) woken.draw(later + tick);
   fresh.draw(later + 719);
@@ -288,9 +296,8 @@ test("after the clock jumps, as when the computer wakes, the sky is soon the one
 });
 
 test("a sky in another theme or size shows nothing until it is whole, so the last one can stay", () => {
-  const started = new Date(2026, 9, 22, 0).getTime();
-  const sky = createAndromeda({ ...STAGE, palette: tokyoNight, started, replaces: true });
-  const from = Math.floor((started + 5.5 * HOUR) / TICK_MS);
+  const sky = createAndromeda({ ...STAGE, palette: tokyoNight, replaces: true });
+  const from = Math.floor(clock(18) / TICK_MS);
   let tick = 0;
   while (!sky.draw(from + tick)) {
     tick++;

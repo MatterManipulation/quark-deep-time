@@ -131,6 +131,8 @@ export const GALAXIES: readonly [Galaxy, Galaxy] = [
 
 /** Once the two are one, one halo holds both. */
 const [ONE, HEART] = [6.1, 23];
+/** How many steps are taken before handing back. */
+const AT_ONCE = 4;
 /** Moves `sheet` on from step `from` to step `to`, handing back now and then. */
 function* follow(sheet: Sheet, from: number, to: number, soft: number): Generator<void, void> {
   const { at, speed } = sheet;
@@ -139,25 +141,30 @@ function* follow(sheet: Sheet, from: number, to: number, soft: number): Generato
   const [ga, gb] = [G * M31.mass, G * MILKY_WAY.mass];
   const one = stepAt(ONE);
   for (let step = from; step < to; step++) {
+    if ((step - from) % AT_ONCE === AT_ONCE - 1) yield;
     if (step >= one) {
       fallThrough(sheet, soft);
-      yield;
       continue;
     }
     const k = (2 * step + 1) * 3;
-    const [ax, ay, az] = [m31[k] as number, m31[k + 1] as number, m31[k + 2] as number];
-    const [bx, by, bz] = [
-      milkyWay[k] as number,
-      milkyWay[k + 1] as number,
-      milkyWay[k + 2] as number,
-    ];
+    const ax = m31[k] as number;
+    const ay = m31[k + 1] as number;
+    const az = m31[k + 2] as number;
+    const bx = milkyWay[k] as number;
+    const by = milkyWay[k + 1] as number;
+    const bz = milkyWay[k + 2] as number;
+    // Tens of millions of times an evening: no lists are made in here.
     for (let i = 0; i < at.length; i += 3) {
       const x = (at[i] as number) + (speed[i] as number) * half;
       const y = (at[i + 1] as number) + (speed[i + 1] as number) * half;
       const z = (at[i + 2] as number) + (speed[i + 2] as number) * half;
-      const [px, py, pz] = [ax - x, ay - y, az - z];
+      const px = ax - x;
+      const py = ay - y;
+      const pz = az - z;
       const r = Math.sqrt(px * px + py * py + pz * pz + soft);
-      const [qx, qy, qz] = [bx - x, by - y, bz - z];
+      const qx = bx - x;
+      const qy = by - y;
+      const qz = bz - z;
       const q = Math.sqrt(qx * qx + qy * qy + qz * qz + soft);
       const f = (ga / (r * (r + M31.scale) * (r + M31.scale))) * STEP;
       const g = (gb / (q * (q + MILKY_WAY.scale) * (q + MILKY_WAY.scale))) * STEP;
@@ -171,8 +178,8 @@ function* follow(sheet: Sheet, from: number, to: number, soft: number): Generato
       at[i + 1] = y + vy * half;
       at[i + 2] = z + vz * half;
     }
-    yield;
   }
+  yield;
 }
 /** The new galaxy's pull on a star whose distance squared is `far2`: how much of
  * its place the star's speed gains in `during` billion years. */
@@ -383,6 +390,19 @@ export function starsOf(galaxy: Galaxy): Stars {
   return { at, speed, weight, cold: MANY };
 }
 const REACH = 33;
+
+/** Every `of`th of some stars, from the `nth` on. They do not feel each other, so
+ * these go just as they would among all the rest. */
+export function shareOf({ at, speed }: Sheet, nth: number, of: number): Sheet {
+  const count = Math.ceil((at.length / 3 - nth) / of);
+  const share = { at: new Float32Array(count * 3), speed: new Float32Array(count * 3) };
+  for (let i = 0; i < count * 3; i++) {
+    const from = (Math.floor(i / 3) * of + nth) * 3 + (i % 3);
+    share.at[i] = at[from] as number;
+    share.speed[i] = speed[from] as number;
+  }
+  return share;
+}
 
 /** A copy of a sheet at `from`, moved on to `to`. */
 export function* onward(sheet: Sheet, from: number, to: number): Generator<void, Sheet> {

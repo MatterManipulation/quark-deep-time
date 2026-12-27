@@ -22,7 +22,7 @@ Nine moving skies for Matter's background, each with ages of the universe run th
 
 Open **Settings → Appearance** and choose one under **Background**. Each uses Matter's pixel style and takes its colours from your theme. Two have a theme made for them: **Dust Lane** goes with Galactic year, **Old Light** with Andromeda.
 
-Galactic year and Andromeda start from today's sky when Matter starts, begin again at midnight, and count the years in the corner, such as “In 1 million years”. On a phone that caption is left out, where the window's head fills the top row. The other seven follow your computer's clock.
+Eight of them follow your computer's clock. Galactic year starts from today's sky when Matter starts, and begins again at midnight. It and Andromeda count the years in the corner, such as “In 1 million years”; on a phone, where the window's head fills the top row, that caption is left out.
 
 ![Settings open on Appearance with Dust Lane as the theme and Galactic year from Deep time as the background, the Milky Way showing through the window](.github/readme/appearance.png)
 
@@ -32,11 +32,14 @@ The Sun makes one orbit of the Milky Way in a day. Stars nearer the centre overt
 
 ## Andromeda
 
-Today Andromeda hangs tilted across the sky, its dust and blue star clouds winding round a gold heart, beside a teal arc of gas that amateur astronomers found in 2022. It grows as it falls toward us. After about four hours it passes the Milky Way, and each draws the other out into long tails of stars. By ten hours they are one gold galaxy with a warped band of dust across it. Then Triangulum falls through, and its stars hang round the new galaxy in faint, torn veils, called shells, that slowly come undone. From twelve hours in, the galaxy grows brighter and wider and its dust settles into a small dark disc round the heart. Fourteen hours in, a small dwarf galaxy arrives, and over the next four it is drawn out into a wide, faint stream that wraps right round, then slowly fades. By the last hours the dust is gone, and a great calm galaxy stands in a swarm of star clusters.
+Today Andromeda hangs tilted across the sky, its dust and blue star clouds winding round a gold heart, beside a teal arc of gas that amateur astronomers found in 2022. It grows as it falls toward us:
 
-The hours count from when Matter opens, or from midnight if it was left running. Open it in the morning and midnight comes before the end of the story; leave it on overnight and the next day tells it whole.
+- **Morning.** At four it is today's sky. Through the working day Andromeda grows, until by three it reaches from edge to edge.
+- **Five o'clock.** From a quarter to four our own Milky Way comes in on the right. At five the two have just passed, and over the next half hour each draws the other out into long tails of stars.
+- **Evening.** They swing apart with a bridge of stars between them, fall back together from about eight, and by half past ten are one gold galaxy with a warped band of dust across it.
+- **Night.** Triangulum falls through, and its stars hang round the new galaxy in faint, torn veils, called shells, that slowly come undone. Around midnight a small dwarf galaxy arrives and is drawn out into a wide, faint stream. The dust settles into a small dark disc and clears, and by four a great calm galaxy stands in a swarm of star clusters.
 
-The corner counts the years ahead. Time slows during the encounter.
+The corner counts the years ahead. They pass slowly by day and through the encounter, and fast at night.
 
 On an upright phone the sky is turned a quarter, so its long side runs up the screen.
 
@@ -82,6 +85,7 @@ At five a volcano breaks the sea, and through the evening its lava runs into the
 
 Most of a day in them is quiet. The great moments come around five in the afternoon:
 
+- **Andromeda.** It passes our own galaxy, and by 17:30 long tails of stars trail from both.
 - **Birth of the Moon.** The two worlds touch at 17:00. Half an hour later one of them is gone.
 - **Supernova.** Light breaks through the giant's face, and it tears open from 17:13.
 - **Quasar.** The jets break out of the galaxy's heart.
@@ -113,7 +117,7 @@ At other hours, a star is born in Star nursery on every hour, Island's lava pour
 
 - **Worked out.** The tails and bridges are gravity's own. Each disc is tens of thousands of test stars that feel the pull of both galaxies as they fall together, the method Toomre and Toomre (1972) used to explain such tails. Triangulum's stars are followed the same way as it falls through. For its shells 120,000 stars swing back and forth through the new heart, each on its own path. A shell is where many turn back at once, as Quinn (1984) explained; no edge is drawn. The last dwarf's stars are followed one by one too, as they come loose ahead of it and behind it. Andromeda grows by its true distance until it fills the screen. Distant galaxies shrink, dim and redden as space grows under flat ΛCDM with H₀ = 67.7 km/s/Mpc and ΩΛ = 0.69.
 - **Drawn from what is seen.** Andromeda's tilt, its near side, the way it turns, its bright ring of young stars and its companions M32 and M110 are as in our sky. So is the teal arc (Drechsler et al. 2023); whether it lies in our galaxy or by Andromeda is still argued. The dust and new stars of the torn discs follow photographs of the Antennae and other merging pairs, our own band follows NASA's pictures of this collision, the shells were judged against NGC 474, NGC 3923, NGC 2865, NGC 7600 and a simulation of it (Cooper et al. 2011), and the dust follows Centaurus A at first, then the small discs of NGC 4261 and NGC 7052. The old galaxy's light follows NGC 1132, and its swarm of clusters M87.
-- **Chosen.** After the pass you look from outside, as if the Sun were flung out along a tail. Cox and Loeb (2008) give that about one chance in eight. Our own band is brought into view at the pass, on the right, though today it lies well outside so narrow a picture. The galaxies turn about ten times slower than they would, and their hearts and arms are painted on, since test stars have no pull of their own. Triangulum more likely settles into an orbit first; here it falls almost straight in, a little after the merger, and comes apart in three pieces; how its stars are spread among them is a guess. As its shells form its stars come to rest at the end of a swing, and from then on they swing about twenty times slower than they would, or the shells would run outward like ripples. The dwarf is not one we know: some small neighbour is likely to fall in, but which and when is a guess. It circles about five times slower than it would. The dust disc is drawn larger than those in the photographs, and how fast it settles and clears is chosen. All of it is brighter and richer in colour than the eye would see it, as in a long exposure: young stars blue to violet, lit hydrogen pink, old stars gold, dust red-brown. Every colour is your theme's. In space stars do not twinkle, and at this pace a nova would be over before you saw it; here stars glow a little now and then, and a nova takes seconds to fade.
+- **Chosen.** After the pass you look from outside, as if the Sun were flung out along a tail. Cox and Loeb (2008) give that about one chance in eight. Our own band is brought into view at the pass, on the right, though today it lies well outside so narrow a picture. The galaxies turn about ten times slower than they would, and their hearts and arms are painted on, since test stars have no pull of their own. Triangulum more likely settles into an orbit first; here it falls almost straight in, a little after the merger, and comes apart in three pieces; how its stars are spread among them is a guess. As its shells form its stars come to rest at the end of a swing, and from then on they swing about twenty times slower than they would, or the shells would run outward like ripples. The dwarf is not one we know: some small neighbour is likely to fall in, but which and when is a guess. It circles about eight times slower than it would. The dust disc is drawn larger than those in the photographs, and how fast it settles and clears is chosen. All of it is brighter and richer in colour than the eye would see it, as in a long exposure: young stars blue to violet, lit hydrogen pink, old stars gold, dust red-brown. Every colour is your theme's. In space stars do not twinkle, and at this pace a nova would be over before you saw it; here stars glow a little now and then, and a nova takes seconds to fade.
 
 Distances, time and framing are compressed where needed to make these changes visible on a screen.
 

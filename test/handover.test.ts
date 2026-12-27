@@ -2,17 +2,14 @@
 // into a stream. Each is as bright on every stage, and none is gone before the next.
 import { expect, test } from "vitest";
 import { createAndromeda, PIXEL } from "../ui/andromeda-art.ts";
-import { collisionTime } from "../ui/andromeda-model.ts";
 import { DWARF, dwarfAt } from "../ui/andromeda-stream.ts";
 import { finish, triangulum, type Vector } from "../ui/andromeda-tide.ts";
 import { viewAt } from "../ui/andromeda-view.ts";
 import { onStage, stageOf } from "../ui/stage.ts";
+import { whenAhead } from "./fixtures/clock.ts";
 import { tokyoNight } from "./fixtures/palettes.ts";
 
 const TICK_MS = 125;
-const HOUR = 3_600_000;
-const STARTED = new Date(2026, 10, 24).getTime();
-const timeAt = (hour: number) => collisionTime(STARTED + hour * HOUR, STARTED);
 
 /** A sky on a stage of so many CSS pixels, and how light it is about a point of the scene. */
 function skyOn(cssWidth: number, cssHeight: number) {
@@ -22,13 +19,13 @@ function skyOn(cssWidth: number, cssHeight: number) {
     palette: tokyoNight,
     width,
     height,
-    started: STARTED,
     titleRowEnd: 0,
     compact: stage.small,
     tickMs: TICK_MS,
   });
   return {
-    draw: (hour: number) => art.draw((STARTED + hour * HOUR) / TICK_MS, true),
+    /** Draws it `gyr` billion years ahead. */
+    draw: (gyr: number) => art.draw(whenAhead(gyr) / TICK_MS, true),
     /** The middling light within `reach` half widths of (`x`, `y`): a star or two is nothing. */
     light(x: number, y: number, reach: number) {
       const [cx, cy] = onStage(stage, x, y);
@@ -70,13 +67,12 @@ const OTHERS = [
 ] as const;
 
 test("Triangulum is as bright on a phone and at 4K as on a desktop", () => {
-  const hour = 11;
-  const time = timeAt(hour);
+  const time = 7.13;
   const [x, y] = seenAt(time, middleOfAll(triangulum(time).at));
   /** Its light, over the sky's own across the heart from it. */
   const bright = (width: number, height: number) => {
     const sky = skyOn(width, height);
-    sky.draw(hour);
+    sky.draw(time);
     return sky.light(x, y, 0.02) - sky.light(-x, -y, 0.02);
   };
   const desktop = bright(...DESKTOP);
@@ -89,8 +85,7 @@ test("Triangulum is as bright on a phone and at 4K as on a desktop", () => {
 });
 
 test("the last dwarf's stream is as bright on a phone and at 4K as on a desktop", () => {
-  const hour = 19;
-  const time = timeAt(hour);
+  const time = 18.4;
   const { at } = finish(dwarfAt(time));
   // Its brightest stretches away from the heart, by how many of its stars are there.
   const cells = new Map<string, number>();
@@ -103,7 +98,7 @@ test("the last dwarf's stream is as bright on a phone and at 4K as on a desktop"
   const fullest = [...cells].sort((a, b) => b[1] - a[1]).slice(0, 6);
   const bright = (width: number, height: number) => {
     const sky = skyOn(width, height);
-    sky.draw(hour);
+    sky.draw(time);
     return fullest.reduce((sum, [cell]) => {
       const [x, y] = cell.split(" ").map((n) => Number(n) / 12) as [number, number];
       return sum + sky.light(x, y, 0.03) - sky.light(-x, -y, 0.03);
@@ -120,8 +115,8 @@ test("the last dwarf's stream is as bright on a phone and at 4K as on a desktop"
 
 test("Triangulum turns into the veils: the sky where it comes to rest never empties", () => {
   const sky = skyOn(...DESKTOP);
-  const lights = [12, 12.1, 12.15, 12.2, 12.25, 12.3, 12.4, 12.5, 12.7].map((hour) => {
-    sky.draw(hour);
+  const lights = [7.84, 7.92, 7.96, 8, 8.04, 8.09, 8.17, 8.26, 8.42].map((gyr) => {
+    sky.draw(gyr);
     return sky.light(-0.66, 0.17, 0.12);
   });
   for (const [k, light] of lights.entries())

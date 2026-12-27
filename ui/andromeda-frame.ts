@@ -26,6 +26,7 @@ import {
   restingAt,
   type Sheet,
   type Stars,
+  shareOf,
   starsOf,
   TIDE,
   TRIANGULUM,
@@ -72,10 +73,28 @@ function* sheetAt(
   sheets.set(`${which} ${key}`, sheet);
   // Only the two on either side of now are needed, and time only goes on.
   for (const name of sheets.keys())
-    if (name.startsWith(which) && name !== `${which} ${key}` && name !== `${which} ${key - 1}`)
+    if (
+      name.startsWith(`${which} `) &&
+      name !== `${which} ${key}` &&
+      name !== `${which} ${key - 1}`
+    )
       sheets.delete(name);
   return sheet;
 }
+
+/** The two galaxies' stars are followed in this many shares. Matter may open in the
+ * evening, hours of the story after the tide began to pull at them: then the first sky
+ * is made with one share, and the others are in the next. */
+const SHARES = 4;
+/** How many sheets behind the rest may be and still be waited for. */
+const NEARLY = 12;
+/** Whether every share of a galaxy's stars has been followed nearly as far as `key`. */
+const allNear = (which: string, key: number) =>
+  Array.from({ length: SHARES }, (_, share) => share).every((share) =>
+    Array.from({ length: NEARLY }, (_, back) => key - back).some(
+      (at) => at <= 0 || sheets.has(`${which}/${share} ${at}`),
+    ),
+  );
 
 const bornStars = new Map<string, Stars>();
 function born(galaxy: Galaxy): Stars {
@@ -174,8 +193,9 @@ export function framer(width: number, height: number, stage: Stage, light: Light
   };
 
   const stars = makeGlow(width, height);
-  /** Both galaxies' loose stars, once the pass has begun to draw them out. */
-  function* drawStars(time: number, view: ReturnType<typeof viewAt>): Work<void> {
+  /** Both galaxies' loose stars, once the pass has begun to draw them out: in a `hurry`
+   * only a share of them stands for all, if the rest would keep the sky waiting. */
+  function* drawStars(time: number, view: ReturnType<typeof viewAt>, hurry: boolean): Work<void> {
     const shown = smooth(3.9, 4.06, time) * (1 - smooth(7.5, 9, time));
     if (shown === 0) return;
     stars.clear();
@@ -189,11 +209,6 @@ export function framer(width: number, height: number, stage: Stage, light: Light
     for (const galaxy of GALAXIES) {
       const { which } = galaxy;
       const own = born(galaxy);
-      const start = (n: number) => (n === 0 ? own : undefined);
-      const [a, b] = [
-        (yield* sheetAt(which, from, start)).at,
-        (yield* sheetAt(which, from + 1, start)).at,
-      ];
       const place = view[which];
       const [ma, mb] = [middleOf(which, timeOf(from)), middleOf(which, timeOf(from + 1))];
       const m = [0, 1, 2].map(
@@ -202,22 +217,31 @@ export function framer(width: number, height: number, stage: Stage, light: Light
       const [ox, oy] = onStage(stage, place.x, place.y);
       const size = place.scale * unit;
       discs.push(lyingOf(galaxy, view));
-      for (let star = 0, i = 0; star < own.weight.length; star++, i += 3) {
-        const x = (a[i] as number) * (1 - by) + (b[i] as number) * by - m[0];
-        const y = (a[i + 1] as number) * (1 - by) + (b[i + 1] as number) * by - m[1];
-        const z = (a[i + 2] as number) * (1 - by) + (b[i + 2] as number) * by - m[2];
-        const across = (x * right[0] + y * right[1] + z * right[2]) * size;
-        const over = (x * up[0] + y * up[1] + z * up[2]) * size;
-        const px = Math.floor(stage.turned ? ox - over : ox + across);
-        const py = Math.floor(stage.turned ? oy - across : oy - over);
-        if (px < 0 || py < 0 || px >= width || py >= height) continue;
-        stars.add(py * width + px, own.weight[star] as number, star >= own.cold);
-        if (star >= own.cold && star % CLUSTERS === 0) clusters.push([px, py, star]);
-        if (star % FOLLOWED === 0) {
-          const on = (k: number) => (b[i + k] as number) - (a[i + k] as number);
-          goes(view, px, py, [on(0), on(1), on(2)]);
+      const shares = hurry && !allNear(which, from) ? 1 : SHARES;
+      for (let share = 0; share < shares; share++) {
+        const start = (n: number) => (n === 0 ? shareOf(own, share, SHARES) : undefined);
+        const [a, b] = [
+          (yield* sheetAt(`${which}/${share}`, from, start)).at,
+          (yield* sheetAt(`${which}/${share}`, from + 1, start)).at,
+        ];
+        for (let star = share, i = 0; i < a.length; star += SHARES, i += 3) {
+          const x = (a[i] as number) * (1 - by) + (b[i] as number) * by - m[0];
+          const y = (a[i + 1] as number) * (1 - by) + (b[i + 1] as number) * by - m[1];
+          const z = (a[i + 2] as number) * (1 - by) + (b[i + 2] as number) * by - m[2];
+          const across = (x * right[0] + y * right[1] + z * right[2]) * size;
+          const over = (x * up[0] + y * up[1] + z * up[2]) * size;
+          const px = Math.floor(stage.turned ? ox - over : ox + across);
+          const py = Math.floor(stage.turned ? oy - across : oy - over);
+          if (px < 0 || py < 0 || px >= width || py >= height) continue;
+          const weight = ((own.weight[star] as number) * SHARES) / shares;
+          stars.add(py * width + px, weight, star >= own.cold);
+          if (star >= own.cold && star % CLUSTERS === 0) clusters.push([px, py, star]);
+          if (star % FOLLOWED === 0) {
+            const on = (k: number) => (b[i + k] as number) - (a[i + k] as number);
+            goes(view, px, py, [on(0), on(1), on(2)]);
+          }
         }
-        if (star % 24000 === 0) yield;
+        yield;
       }
     }
     const { old, cold } = yield* stars.spread(14 + 90 * smooth(5.8, 6.8, time));
@@ -575,8 +599,9 @@ export function framer(width: number, height: number, stage: Stage, light: Light
         },
       };
     },
-    /** Paints the sky at `time` into `words`, handing back often. */
-    *paint(time: number, words: Uint32Array): Work<void> {
+    /** Paints the sky at `time` into `words`, handing back often. In a `hurry` it may
+     * be softer than it will be. */
+    *paint(time: number, words: Uint32Array, hurry = false): Work<void> {
       const view = viewAt(time);
       const farther = Math.round(expansion(time) * 40) / 40;
       if (farther !== grown) {
@@ -588,7 +613,7 @@ export function framer(width: number, height: number, stage: Stage, light: Light
       [nurseries, courses] = [[], []];
       const swarms: Swarm[] = [];
       for (const galaxy of GALAXIES) yield* drawGalaxy(galaxy, time, view, swarms);
-      yield* drawStars(time, view);
+      yield* drawStars(time, view, hurry);
       yield* drawOne(time, view, swarms);
       yield* drawShells(time, view);
       yield* drawTriangulum(time, view);

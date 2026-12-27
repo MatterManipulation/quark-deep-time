@@ -11,8 +11,6 @@
  * within 10 billion years about a coin flip; this is the branch where it
  * comes. */
 
-const HOUR = 3_600_000;
-
 /** A smooth curve through `points` ([time, value], times rising) that never
  * overshoots between them (Fritsch–Carlson), and holds its ends outside them. */
 function curve(points: readonly (readonly [number, number])[]): (time: number) => number {
@@ -178,33 +176,41 @@ export function expansion(gyr: number): number {
   return (Math.sinh(rate * (13.8 + gyr)) / Math.sinh(rate * 13.8)) ** (2 / 3);
 }
 
-/** The day's pace, hours of the clock to billions of years: a billion an
- * hour through the approach; half that through the pass and the merger, so
- * their six hours of upheaval unfold gently; then a little faster through
- * the new galaxy's long, slow afterlife. */
+/** The hour of the clock at which the story starts again, when nobody looks. */
+const DAWN = 4;
+/** The day's pace, hours of the clock (past midnight they go on from 24) to billions
+ * of years. Andromeda grows through the working day and fills the sky by three; our own
+ * band comes in beside it; at five the two have just passed and draw each other out, at
+ * a third of a billion years an hour. The tails and the merger have the evening, and the
+ * new galaxy's long afterlife the night. */
 const PACE = [
-  [0, 0],
-  [2.8, 2.8],
-  [3.4, 3.4],
-  [4.0, 3.75],
-  [5.0, 4.05],
-  [5.9, 4.4],
-  [7.0, 5.1],
-  [8.2, 5.55],
-  [9.8, 6.4],
-  [12.2, 8],
-  [24, 24],
+  [DAWN, 0],
+  [9, 1.3],
+  [11, 2.1],
+  [13, 2.85],
+  [15, 3.47],
+  [16, 3.71],
+  [17, 3.9],
+  [17.5, 4.05],
+  [18.5, 4.4],
+  [19.7, 5.1],
+  [20.8, 5.55],
+  [22, 6.3],
+  [23.2, 7.9],
+  [24.2, 9.8],
+  [DAWN + 24, 23],
 ] as const;
 const paced = curve(PACE);
 
 /** The time the sky stands in at `now`: billions of years from the real
- * present, at the day's pace. When Matter `started` it is today's sky; a
- * Matter still running at midnight starts again from today. */
-export function collisionTime(now: number, started: number): number {
+ * present, by the hour of the computer's clock. */
+export function collisionTime(now: number): number {
   const date = new Date(now);
-  const midnight = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
-  const since = Math.max(started, midnight);
-  return paced((now - since) / HOUR);
+  const hour =
+    date.getHours() +
+    date.getMinutes() / 60 +
+    (date.getSeconds() + date.getMilliseconds() / 1000) / 3600;
+  return paced(hour < DAWN ? hour + 24 : hour);
 }
 
 /** The time as the corner says it, in words: today, then how many hundred

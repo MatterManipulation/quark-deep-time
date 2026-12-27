@@ -3,13 +3,15 @@ import { useEffect, useMemo, useRef } from "react";
 import { createAndromeda, PIXEL } from "./andromeda-art.ts";
 import { useSettled } from "./settled.ts";
 
-/** When Matter's window started: the sky starts from today's then. */
-const STARTED = Date.now();
+/** How often the sky moves on with motion reduced, in milliseconds: Matter's clock
+ * takes no steps then. */
+const MOVES_ON = 10 * 60_000;
 
-/** Andromeda as our night sky shows it, then a billion years an hour, half
- * that through the collision: it comes on, fills the sky as the two galaxies
- * pass and draw each other out into tails, falls back, and they settle into
- * one elliptical that ages; with the time it stands in. */
+/** Andromeda by the computer's clock: as our night sky shows it at four in the
+ * morning, then coming on through the day until it fills the sky. At about five the
+ * two galaxies pass and draw each other out into tails; in the evening they fall
+ * back and settle into one elliptical, which ages through the night; with the time
+ * it stands in. */
 export function Andromeda({ palette, viewport, titleRow, compact, still, clock }: BackgroundProps) {
   const canvas = useRef<HTMLCanvasElement>(null);
   /** Whether any sky has been shown yet. */
@@ -26,7 +28,6 @@ export function Andromeda({ palette, viewport, titleRow, compact, still, clock }
         palette,
         width,
         height,
-        started: STARTED,
         titleRowEnd,
         compact,
         tickMs: clock.ms,
@@ -40,8 +41,7 @@ export function Andromeda({ palette, viewport, titleRow, compact, still, clock }
     const { pixels } = sky;
     const image = new ImageData(pixels.data, pixels.width, pixels.height);
     let isSized = false;
-    const tick = (now: number) => {
-      if (!sky.draw(now, still)) return;
+    const put = () => {
       // Sizing a canvas clears it, so the last sky stays until this one can be put.
       if (!isSized) {
         context.canvas.width = pixels.width;
@@ -50,8 +50,25 @@ export function Andromeda({ palette, viewport, titleRow, compact, still, clock }
       [isSized, isUp.current] = [true, true];
       context.putImageData(image, 0, 0);
     };
+    if (still) {
+      // The next sky is worked out a little at a time, and put once it is whole.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const work = (now: number) => {
+        if (sky.prepare(now)) {
+          timer = setTimeout(work, 0, now);
+          return;
+        }
+        sky.draw(now, true);
+        put();
+        timer = setTimeout(() => work(clock.now()), MOVES_ON);
+      };
+      work(clock.now());
+      return () => clearTimeout(timer);
+    }
+    const tick = (now: number) => {
+      if (sky.draw(now)) put();
+    };
     tick(clock.now());
-    if (still) return;
     return clock.subscribe(tick);
   }, [sky, still, clock]);
   return (

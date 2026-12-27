@@ -62,9 +62,13 @@ const PHONES = [
   [412, 915],
   [780, 360],
 ] as const;
-/** The hours of the day looked at: the start, the approach, the pass, the
- * merger and what it leaves. */
-const HOURS = [0, 2, 3.7, 4.5, 5.5, 7, 8.5, 9.8, 14, 23.9];
+/** The hours looked at: Galactic year's from when Matter starts, at midnight here, and
+ * Andromeda's by the clock: what the merger leaves, today, the approach, the pass and
+ * the merger. */
+const HOURS = {
+  galaxy: [0, 2, 3.7, 4.5, 5.5, 7, 8.5, 9.8, 14, 23.9],
+  andromeda: [0, 1.5, 3.9, 4, 10, 15.75, 17, 18, 20, 21, 22, 23],
+};
 
 test.each([
   ["dust-lane", themed("dust-lane")],
@@ -74,9 +78,9 @@ test.each([
   "words read over both pictures on a phone, through Matter's glass, in %s",
   (_, colors) => {
     const started = new Date(2026, 10, 24).getTime();
-    for (const [create, pixel] of [
-      [createGalaxy, GALAXY_PIXEL],
-      [createAndromeda, ANDROMEDA_PIXEL],
+    for (const [create, pixel, hours] of [
+      [createGalaxy, GALAXY_PIXEL, HOURS.galaxy],
+      [createAndromeda, ANDROMEDA_PIXEL, HOURS.andromeda],
     ] as const)
       for (const [wide, high] of PHONES) {
         const [width, height] = [Math.ceil(wide / pixel), Math.ceil(high / pixel)];
@@ -89,7 +93,7 @@ test.each([
           compact: true,
           tickMs: 125,
         });
-        for (const hour of HOURS) {
+        for (const hour of hours) {
           art.draw(Math.floor((started + hour * 3_600_000) / 125), true);
           const least = leastContrast(colors, art.pixels.data, width, pixel);
           expect(least, `${create.name} ${wide} × ${high} at ${hour} h`).toBeGreaterThanOrEqual(
@@ -115,11 +119,10 @@ test.each([
       palette: colors,
       width,
       height,
-      started,
       titleRowEnd: width * ANDROMEDA_PIXEL,
       tickMs: 125,
     });
-    for (const hour of [0, 3.6, 4, 4.2, 4.4, 4.6, 5, 7, 12, 18, 23.9]) {
+    for (const hour of [1.5, 3.9, 4, 15.5, 16.25, 16.6, 16.9, 17.1, 17.5, 20, 23.4]) {
       art.draw(Math.floor((started + hour * 3_600_000) / 125), true);
       const { data } = art.pixels;
       const [behind, seen] = [[0, 0, 0], { words: 0, sky: 0 }];
