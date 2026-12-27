@@ -395,4 +395,3 @@ export function createLife(inks: Inks, words: Uint32Array, width: number, height
 /** Fades to nothing at the edge of a square about a place. */
 const smoothEdge = (reach: number, dx: number, dy: number) =>
   Math.max(0, 1 - (dx * dx + dy * dy) / (reach * reach));
-export type Life = ReturnType<typeof createLife>;

@@ -167,9 +167,9 @@ const PHASE = over(
 );
 const SIDE = over([0, 52], [6, 38], [9, 60], [12, 64], [15, 30], [18, 40], [21, 42], [24, 52]);
 
-/** From when the other world begins to turn from a ball into the run's bodies, when it has, and when
- * it touches the Earth. */
-export const [STRUCK, MADE, TOUCH] = [8.7, 8.9, 9.05];
+/** From when the Earth is as the run of the impact has it, and when the other world touches it, which
+ * is a ball until then. */
+export const [STRUCK, TOUCH] = [8.7, 9.05];
 /** What time the run of the impact is at, in units of 806 seconds from the touch. */
 export const CLASH = over(
   [8.2, -2.7],
@@ -374,7 +374,7 @@ export function momentAt(hour: number): Moment {
 export const SHOWN = {
   /** The Earth's own ground, under any vapour. */
   crust: ({ vapour }: Moment) => vapour < 0.93,
-  /** The blow, from when the other world stops being a ball until the Earth is one again. */
+  /** The blow, from when the Earth begins to bulge until it is a ball again. */
   blow: ({ hour }: Moment) => hour >= STRUCK && hour < 11.12,
   /** Grains on orbits of their own. */
   ring: ({ hour }: Moment) => hour > 10.3 && hour < 17.5,

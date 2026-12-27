@@ -1,7 +1,7 @@
 import { pixelArt } from "@matter/ui";
 import { noise3 } from "./moonbirth-maps.ts";
 import { GLOW, HOT, PATHS, REACH, type Table, THEIAS, TIMES } from "./moonbirth-table.ts";
-import type { Vector } from "./moonbirth-view.ts";
+import { dot, unit, type Vector } from "./moonbirth-view.ts";
 import { smooth } from "./scene-noise.ts";
 import { keep } from "./steps.ts";
 
@@ -67,6 +67,8 @@ const BETWEEN = 3;
  * are made between. */
 export const BESIDE = 9;
 const NEAREST = 6;
+/** How far toward its far side a body of the other world lies to be of its back, in Earth radii. */
+const BACK = 0.2;
 /** Places round and down of the tables of the Earth's shape. */
 const [ROUND, DOWN] = [48, 24];
 /** Places a side of the same, unfolded as the maps are. */
@@ -210,14 +212,37 @@ export function createImpact() {
   for (let r = 0; r < THEIAS; r++)
     for (let p = 0; p < paths.patterns; p++)
       theirs[p] = (theirs[p] as number) + (weights[r * paths.patterns + p] as number) / THEIAS;
+  const middle = (whose: Float64Array, time: number): Vector => {
+    const at = [0, 0, 0] as [number, number, number];
+    patternsAt(paths, time, 3, by);
+    for (let p = 0; p < paths.patterns; p++)
+      for (let w = 0; w < 3; w++) at[w as 0] += (whose[p] as number) * (by[p * 3 + w] as number);
+    return at;
+  };
+  const theia = (time: number) => middle(theirs, time);
+  // The same of its back, the side away from the blow, which flies on as it was.
+  const backs = new Float64Array(paths.patterns);
+  const hit = unit(theia(0.4));
+  let many = 0;
+  for (let r = 0; r < THEIAS; r++) {
+    if (dot([0, 1, 2].map((w) => body[r * 3 + w]) as unknown as Vector, hit) < BACK) continue;
+    many++;
+    for (let p = 0; p < paths.patterns; p++)
+      backs[p] = (backs[p] as number) + (weights[r * paths.patterns + p] as number);
+  }
+  for (let p = 0; p < paths.patterns; p++) backs[p] = (backs[p] as number) / many;
+  const [touched, stood] = [theia(0), middle(backs, 0)];
   return {
+    /** The direction from the Earth in which the other world strikes it. */
+    hit,
     /** Where the middle of the smaller world is at a time. */
-    theia(time: number): Vector {
-      const at = [0, 0, 0] as [number, number, number];
-      patternsAt(paths, time, 3, by);
-      for (let p = 0; p < paths.patterns; p++)
-        for (let w = 0; w < 3; w++) at[w as 0] += (theirs[p] as number) * (by[p * 3 + w] as number);
-      return at;
+    theia,
+    /** Where it would be, once they have touched, had it gone on as its back does. */
+    carried(time: number): Vector {
+      const now = middle(backs, time);
+      return [0, 1, 2].map(
+        (w) => (touched[w] as number) + (now[w] as number) - (stood[w] as number),
+      ) as unknown as Vector;
     },
     /** How many bodies the run itself had, which come first, and those that lay beside each. */
     rows: paths.rows,

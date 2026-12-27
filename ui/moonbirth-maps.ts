@@ -8,8 +8,11 @@ import { keep, type Steps } from "./steps.ts";
 const SIDE = 896;
 /** The same on a small stage, whose pixels are as far apart on the globe as two of those. */
 const SMALL_SIDE = SIDE / 2;
-/** Places of a map made at a step. */
-const PLACES = 1800;
+/** Rows of a map made at a step, and places of the craters on one, which differ most in size. */
+const ROWS = 2;
+const PLACES = 5000;
+/** Plates laid out at a step. */
+const LAID = 150;
 
 const TABLE = (() => {
   const next = pixelArt.seeded(0x3007);
@@ -112,12 +115,14 @@ function* plates(side: number, count: number, seed: number, reach: number): Step
     const crowd = noise3(x * 2.1 + 9, y * 2.1 + seed, z * 2.1);
     if (next() > 0.05 + 5.3 * Math.max(0, crowd - 0.4) ** 1.3) continue;
     seeds.set([x, y, z, next() ** 2 * 0.35 * reach * (1.3 - crowd), next()], 5 * n++);
+    if (n % LAID === 0) yield;
   }
   const cells = 2 * Math.max(3, Math.floor(1 / reach));
   const cell = (value: number) =>
     Math.min(cells - 1, Math.max(0, Math.floor(((value + 1) * cells) / 2)));
   const lists: number[][] = Array.from({ length: cells ** 3 }, () => []);
   for (let n = 0; n < count; n++) {
+    if (n % LAID === 0) yield;
     const [i, j, k] = [0, 1, 2].map((d) => cell(seeds[n * 5 + d] as number)) as [
       number,
       number,
@@ -136,7 +141,7 @@ function* plates(side: number, count: number, seed: number, reach: number): Step
   const teeth = 0.09 * reach;
   const to = new Float64Array(3);
   for (let row = 0; row < wide; row++) {
-    if (row % Math.round(PLACES / wide) === 0) yield;
+    if (row % ROWS === 0) yield;
     for (let column = 0; column < wide; column++) {
       facing(side, column, row, to);
       const p = (to[0] as number) * f;
@@ -178,7 +183,7 @@ function* chart(side: number, value: (x: number, y: number, z: number) => number
   const map = new Uint8Array(wide * wide);
   const to = new Float64Array(3);
   for (let row = 0; row < wide; row++) {
-    if (row % Math.round(PLACES / wide) === 0) yield;
+    if (row % ROWS === 0) yield;
     for (let column = 0; column < wide; column++) {
       facing(side, column, row, to);
       map[row * wide + column] = byte(value(to[0] as number, to[1] as number, to[2] as number));
@@ -229,8 +234,8 @@ function* cratered(side: number): Steps<Map> {
   const map = new Uint8Array(all * all).fill(128);
   const next = pixelArt.seeded(0xc4a7);
   const step = 2.2 / side;
+  let laid = 0;
   for (let n = 0; n < 1500; n++) {
-    if (n % 20 === 0) yield;
     const z = next() * 2 - 1;
     const turn = next() * 2 * Math.PI;
     const flat = Math.sqrt(1 - z * z);
@@ -242,7 +247,12 @@ function* cratered(side: number): Steps<Map> {
     const [ux, uy] = [-y / long, x / long];
     const [vx, vy, vz] = [-z * uy, z * ux, x * uy - y * ux];
     const reach = Math.ceil((wide * 1.7) / step);
-    for (let j = -reach; j <= reach; j++)
+    for (let j = -reach; j <= reach; j++) {
+      laid += 2 * reach + 1;
+      if (laid > PLACES) {
+        laid = 0;
+        yield;
+      }
       for (let i = -reach; i <= reach; i++) {
         const [a, b] = [i * step, j * step];
         const far = Math.hypot(a, b) / wide;
@@ -255,6 +265,7 @@ function* cratered(side: number): Steps<Map> {
         const kept = far < 1 ? 0.3 : 1 - 0.5 * ((1.7 - far) / 0.7);
         map[at] = 128 + 255 * Math.max(-0.48, Math.min(0.48, old * kept + bowl * deep));
       }
+    }
   }
   return map;
 }

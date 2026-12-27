@@ -4,15 +4,17 @@ import { grained, type Maps, noise3, spot, unfold } from "./moonbirth-maps.ts";
 import {
   comer,
   dayOn,
+  type Egg,
   ground,
   groundAt,
-  RIM,
+  meeting,
+  met,
   riseOf,
   rockOf,
   sharpness,
   slopeOf,
 } from "./moonbirth-moons.ts";
-import { MADE, type Moment, STRUCK } from "./moonbirth-story.ts";
+import type { Moment } from "./moonbirth-story.ts";
 import { THEIAS } from "./moonbirth-table.ts";
 import { back, clamp, dot, turned, unit, type Vector, type View } from "./moonbirth-view.ts";
 import { smooth } from "./scene-noise.ts";
@@ -22,9 +24,6 @@ import type { Steps } from "./steps.ts";
  * stage of few pixels, or its edges would show the meshes. */
 const [COARSE, FINE] = [3, 2];
 const FEW = 150_000;
-/** How much smaller the other world's bodies are set, so that the skin round them all is as wide as
- * the world was. */
-const WITHIN = 0.2;
 /** How wide a body is in thick rock and where it thins out, in Earth radii. */
 const [THICK, THIN] = [0.17, 0.09];
 /** How sharply nearer rock hides farther. */
@@ -32,23 +31,18 @@ const SHARP = 9;
 /** What is gathered at each knot: cover, a sum for the depth, heat, and where the rock lay in its
  * own world. */
 const KINDS = 6;
-/** How much more cover the edge of the whole world is drawn at: with less it would follow the net's
- * own lines. */
-const EVEN = 3;
+/** How far past the round world its rock may show by when it is torn open, in shares of its width
+ * squared. */
+const SPILLS = 4;
 /** Bodies gathered at a step. */
 const MANY = 250;
 /** How far apart its bodies come to stand, as a share of how they lay, while they still are rock
  * and when nothing of it is left. */
 const [HOLDS, PARTED] = [1.7, 3.4];
 
-/** Where the other world is and how wide, as a ball, and how far that is from where the run has it. */
-interface Seat {
-  at: Vector;
-  wide: number;
-  aside: Vector;
-}
-
-/** The other world as it is pressed out of shape, until it melts: its bodies under one skin. */
+/** The other world as it is pressed out of shape, until it melts: its bodies under one skin. They lie
+ * in a blunt block, so its outline is not theirs but that of the world that came, except where it
+ * has been struck. */
 export function createFlow(
   inks: Inks,
   maps: Maps,
@@ -69,7 +63,17 @@ export function createFlow(
   );
   const thick = new Float32Array(THEIAS);
   let any = false;
-  let seat: Seat = { at: [0, 0, 1], wide: 1, aside: [0, 0, 0] };
+  let seat: Egg = { at: [0, 0, 1], wide: 1, drawn: 0 };
+  let meets = meeting(seat, [0, 0, 0]);
+  /** Toward the Earth from it, as the eye sees it, and how far it has been torn open. */
+  let [struck, open]: [Vector, number] = [[0, 0, 1], 0];
+  /** Whether the look that `meets` was asked for last goes past all there is of it: past its round
+   * outline, away from where it is struck. */
+  const past = () => {
+    if (met.over > 0) return false;
+    const side = met.nx * struck[0] + met.ny * struck[1] + met.nz * struck[2];
+    return -met.over > SPILLS * open * smooth(0.55, 1, side);
+  };
   let lens = 1;
   let lastFar = Number.NaN;
   const [depths, rises, rowU, rowV] = [0, 1, 2, 3].map(() => new Float32Array(width)) as [
@@ -95,25 +99,29 @@ export function createFlow(
       const all =
         (cover(0) * (1 - a) + cover(1) * a) * (1 - b) +
         (cover(across) * (1 - a) + cover(across + 1) * a) * b;
-      return all > 0.5 && (net[at + 1] as number) < z;
+      if (all <= 0.5 || (net[at + 1] as number) >= z) return false;
+      meets(x / z, y / z);
+      return !past();
     },
     clear() {
       any = false;
     },
-    /** Gathers the bodies as the eye sees them, all moved aside to where the ball comes. */
+    /** Gathers the bodies as the eye sees them, for a world that would stand at `comes` were it whole. */
     *lay(
       { count, places, tones, body }: Bodies,
       view: View,
       hit: Vector,
       time: number,
-      comes: Seat,
+      comes: Egg,
     ): Steps<void> {
-      const within = WITHIN * smooth(0.9, -0.3, time);
       any = true;
       seat = comes;
+      const { earth } = view;
+      meets = meeting(seat, earth);
+      const [sx, sy, sz] = seat.at;
+      struck = unit([earth[0] - sx, earth[1] - sy, earth[2] - sz]);
+      open = smooth(0, 0.6, time);
       net.fill(0);
-      const [ex, ey, ez] = view.earth;
-      const earth = [ex + comes.aside[0], ey + comes.aside[1], ez + comes.aside[2]] as const;
       near = earth[2];
       const rows = count / 4;
       // How far apart those that lay together have come, and so how much of a body is left there.
@@ -141,9 +149,9 @@ export function createFlow(
         const lies = [body[n * 3], body[n * 3 + 1], body[n * 3 + 2]] as unknown as Vector;
         const whole = 1 - melted(dot(lies, hit) + 0.55, time);
         if (whole <= 0) continue;
-        const px = (places[n * 3] as number) - within * (body[n * 3] as number);
-        const py = (places[n * 3 + 1] as number) - within * (body[n * 3 + 1] as number);
-        const pz = (places[n * 3 + 2] as number) - within * (body[n * 3 + 2] as number);
+        const px = places[n * 3] as number;
+        const py = places[n * 3 + 1] as number;
+        const pz = places[n * 3 + 2] as number;
         const z = c0 * px + c1 * py + c2 * pz + earth[2];
         if (z < 0.5) continue;
         const scale = lens / z / mesh;
@@ -222,12 +230,11 @@ export function createFlow(
       lastFar = Number.NaN;
       let lastRise = Number.NaN;
       // Until it is struck it is the world that came, under the same ground by the same Sun.
-      const unhurt = smooth(0.35, -0.2, time);
+      const unhurt = smooth(0.45, 0.02, time);
+      const warms = smooth(0, 0.14, time);
       const skin = comer(now.hour);
       const toWorld = back(turn);
-      const toSun = turned(toWorld, now.sun);
-      const [sat, slid] = [seat.at, smooth(STRUCK, MADE, now.hour)];
-      const wide = (seat.wide / sat[2]) * view.lens;
+      const wide = (seat.wide / seat.at[2]) * view.lens;
       for (let x = 0; x < width; x++) {
         const u = (x + 0.5) / mesh;
         const i = u | 0;
@@ -261,13 +268,15 @@ export function createFlow(
             w11 * (net[p + across * KINDS + KINDS + k] as number)) /
           all;
         const far = mix(1);
-        // The ball it takes over from stands as near.
-        if (far >= (deep[x] as number) + (slid < 1 ? 0.3 : 0)) {
+        const dx = (x + 0.5 - width / 2) / view.lens;
+        meets(dx, dy);
+        if (far >= (deep[x] as number) || past()) {
           lastDeep = Number.NaN;
           lastRise = Number.NaN;
           continue;
         }
-        const dx = (x + 0.5 - width / 2) / view.lens;
+        const faces: Vector = [met.nx, met.ny, met.nz];
+        const [ox, oy, oz] = turned(toWorld, [met.x, met.y, met.z]);
         const [mx, my, mz] = [mix(3), mix(4), mix(5)];
         unfold(mx, my, mz);
         const [cu, cv] = [spot.u, spot.v];
@@ -304,7 +313,7 @@ export function createFlow(
           0.7;
         const fine = 0.6 * sees * grained(cu * 2.3, cv * 2.3) + 0.8 * (1 - sees) * lumps;
         // The edge is as ragged as the rock.
-        if (cover < 0.5 + 0.2 * fine * (1 - unhurt) + EVEN * unhurt) {
+        if (cover < 0.5 + 0.2 * fine * (1 - unhurt)) {
           lastDeep = Number.NaN;
           lastRise = Number.NaN;
           continue;
@@ -319,7 +328,12 @@ export function createFlow(
         const gy = Number.isNaN(up) ? 0 : (rough - up) / pixel;
         const size = Math.sqrt(1 + gx * gx + gy * gy);
         const [nx, ny, nz] = [gx / size, -gy / size, -1 / size];
-        const day = Math.max(0, nx * sx + ny * sy + nz * sz);
+        // Its back is as round as it was.
+        const holds = smooth(0.35, -0.35, dot(faces, struck));
+        const day = Math.max(
+          0,
+          (nx * sx + ny * sy + nz * sz) * (1 - 0.7 * holds) + 0.7 * holds * dot(faces, now.sun),
+        );
         const tone = 0.86 * mix(2);
         const seam = 1 - smooth(0.05, 0.3, chip);
         // Under its broken skin all of it is hot by now.
@@ -348,37 +362,19 @@ export function createFlow(
           lights.rock[2] * lit + (heat[h + 2] as number),
         ];
         if (unhurt > 0) {
-          // Its ground slides from where the ball had it to where its bodies do.
-          const own = Math.hypot(mx, my, mz);
-          let past = 0;
-          let faces: Vector = [mx / own, my / own, mz / own];
-          if (slid < 1) {
-            const size = dx * dx + dy * dy + 1;
-            const along = (dx * sat[0] + dy * sat[1] + sat[2]) / size;
-            const over = along * along - (dot(sat, sat) - seat.wide ** 2) / size;
-            past = -over / seat.wide ** 2;
-            const t = along - Math.sqrt(Math.max(0, over));
-            const was = unit(turned(toWorld, [dx * t - sat[0], dy * t - sat[1], t - sat[2]]));
-            faces = unit([
-              was[0] + (faces[0] - was[0]) * slid,
-              was[1] + (faces[1] - was[1]) * slid,
-              was[2] + (faces[2] - was[2]) * slid,
-            ]);
-          }
-          unfold(faces[0], faces[1], faces[2]);
+          unfold(ox, oy, oz);
           groundAt(maps, spot.u, spot.v, skin, sharpness(wide));
           const rise = riseOf(skin.scars, 0, wide);
-          const day = dayOn(dot(faces, toSun), slopeOf(rise, lastRise, riseAbove, now.sun));
+          const day = dayOn(dot(faces, now.sun), slopeOf(rise, lastRise, riseAbove, now.sun));
           lastRise = rise;
           rises[x] = rise;
           const rock = day * rockOf();
           const from = ((TONES * clamp(ground.melt)) | 0) * 3;
-          const by = unhurt * smooth(0.4, 0.1, tone);
+          // The heat of the blow comes up through it, and what is thrown out past it is bare rock.
+          const by = unhurt * (1 - warms * smooth(0.1, 0.4, tone)) * smooth(-0.12, 0, met.over);
           red += (rock * lights.rock[0] + (heat[from] as number) - red) * by;
           green += (rock * lights.rock[1] + (heat[from + 1] as number) - green) * by;
           blue += (rock * lights.rock[2] + (heat[from + 2] as number) - blue) * by;
-          // Past the ball's own rim it grows bit by bit.
-          if (past > slid * RIM) continue;
         }
         light[at] = red;
         light[at + 1] = green;

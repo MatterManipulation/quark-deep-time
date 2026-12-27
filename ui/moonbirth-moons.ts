@@ -1,10 +1,19 @@
 import { pixelArt } from "@matter/ui";
 import type { createImpact } from "./moonbirth-impact.ts";
 import { type Inks, TONES } from "./moonbirth-inks.ts";
-import { grained, type Maps, noise3, spot, unfold } from "./moonbirth-maps.ts";
+import { grained, type Maps, spot, unfold } from "./moonbirth-maps.ts";
 import { type Marks, stirring } from "./moonbirth-stir.ts";
-import { CLASH, MADE, MOON, type Moment, STRUCK, TOUCH } from "./moonbirth-story.ts";
-import { back, clamp, type Turn, turned, type Vector, type View } from "./moonbirth-view.ts";
+import { CLASH, MOON, type Moment, STRUCK, TOUCH } from "./moonbirth-story.ts";
+import {
+  back,
+  clamp,
+  dot,
+  type Turn,
+  turned,
+  unit,
+  type Vector,
+  type View,
+} from "./moonbirth-view.ts";
 import { smooth } from "./scene-noise.ts";
 
 const { hash } = pixelArt;
@@ -65,11 +74,15 @@ export function clumpsAt(hour: number, round: number): Placed[] {
   });
 }
 
-/** A ball in space as the eye sees it. */
-export interface Ball {
+/** A ball in space as the eye sees it, or an egg. */
+export interface Egg {
   /** Where its middle is: right, up and away. */
   at: Vector;
   wide: number;
+  /** How much longer than wide it is on the side toward the Earth; the far side stays round. */
+  drawn: number;
+}
+export interface Ball extends Egg {
   /** Turns what the eye sees to the ball's own ground. */
   skin: Turn;
   /** How hot it is within, how much of its skin is open, how pale and how scarred it is. */
@@ -85,8 +98,43 @@ export interface Ball {
   lump: boolean;
   /** How far from round it is. */
   rough: number;
-  /** How far something else has taken over from it, which has no rim where this has. */
-  gone: number;
+}
+
+/** Where a look meets an egg, after `meeting`: how far off, by how much it goes in, or how far it
+ * misses, below 0, as shares of the egg's width squared; the place on a ball of width 1 that it was
+ * drawn out from, and the way its ground faces there. */
+export const met = { t: 0, over: 0, x: 0, y: 0, z: 0, nx: 0, ny: 0, nz: 0 };
+/** Finds where looks from the eye, through `dx` and `dy` a step away, meet an egg: it is two halves
+ * of balls, the near one drawn out, that go over into each other without an edge. */
+export function meeting({ at: [bx, by, bz], wide, drawn }: Egg, earth: Vector) {
+  const [ax, ay, az] = unit([earth[0] - bx, earth[1] - by, earth[2] - bz]);
+  const middle = ax * bx + ay * by + az * bz;
+  const flat = 1 / (1 + drawn) - 1;
+  const half = (dx: number, dy: number, k: number) => {
+    // Space is squeezed along the way to the Earth until this half is a ball's.
+    const ahead = ax * dx + ay * dy + az;
+    const [p, q, r] = [dx + ax * k * ahead, dy + ay * k * ahead, 1 + az * k * ahead];
+    const [cx, cy, cz] = [bx + ax * k * middle, by + ay * k * middle, bz + az * k * middle];
+    const size = p * p + q * q + r * r;
+    const along = (p * cx + q * cy + r * cz) / size;
+    const over = along * along - (cx * cx + cy * cy + cz * cz - wide * wide) / size;
+    met.over = (over * size) / (wide * wide);
+    const t = along - Math.sqrt(Math.max(0, over));
+    met.t = t;
+    met.x = (p * t - cx) / wide;
+    met.y = (q * t - cy) / wide;
+    met.z = (r * t - cz) / wide;
+    const lean = k * (met.x * ax + met.y * ay + met.z * az);
+    const [nx, ny, nz] = [met.x + ax * lean, met.y + ay * lean, met.z + az * lean];
+    const long = k ? Math.sqrt(nx * nx + ny * ny + nz * nz) : 1;
+    met.nx = nx / long;
+    met.ny = ny / long;
+    met.nz = nz / long;
+    return ahead * t - middle;
+  };
+  return (dx: number, dy: number) => {
+    if (half(dx, dy, 0) > 0 && drawn > 0) half(dx, dy, flat);
+  };
 }
 
 /** Where a place in space is, as the eye sees it. */
@@ -110,16 +158,16 @@ const between = (a: Vector, b: Vector, by: number): Vector => [
 /** From when the other world leaves its place in the sky for the way it falls in the run. */
 const FALLS = 7.2;
 /** Whether the balls of an hour need the run. */
-export const falls = ({ hour }: Moment) => hour > FALLS && hour < MADE;
+export const falls = ({ hour }: Moment) => hour > FALLS && hour < TOUCH;
 type Run = ReturnType<typeof createImpact>;
-/** How wide the other world is as a ball, and as the skin round its bodies, in Earth radii. */
+/** How wide the other world is in its place in the sky, and as it falls, in Earth radii. */
 const [OWN, SKINNED] = [0.545, 0.62];
 /** From how far out it seems to fall, in the run's time, on a wide stage and on a small one: from
  * farther it would come in from past the picture's edge. */
 const [NEARBY, NEARER] = [0.6, 0.5];
 
-/** How much of a ball, by the square of its radius, is the rim that moves as it is taken over. */
-export const RIM = 0.2;
+/** How far the Earth draws the other world out by the time they touch, and from when. */
+const [DRAWN, DRAWS] = [0.2, 8.75];
 
 /** Where the balls stand high in the picture, and what they are measured by. */
 const stands = (view: View, small: boolean) => ({
@@ -130,7 +178,7 @@ const stands = (view: View, small: boolean) => ({
 
 /** Where the other world is as it comes, seen by the eye: from where the last day's Moon was lost
  * down to where the run has it as they touch. */
-export function comesAt(hour: number, view: View, run: Run | undefined, small: boolean): Vector {
+function comesAt(hour: number, view: View, run: Run | undefined, small: boolean): Vector {
   const { across, down, span } = stands(view, small);
   const place = toward(view, across, down, (OWN * view.lens) / (MOON.coming(hour) * span));
   if (!run) return place;
@@ -139,8 +187,11 @@ export function comesAt(hour: number, view: View, run: Run | undefined, small: b
   const real = seenFrom(view, run.theia(most * (Math.exp(time / most) - 1)));
   return between(place, real, smooth(FALLS, TOUCH, hour));
 }
-/** How wide it seems then, in Earth radii. */
-export const comesWide = (hour: number) => mix(OWN, SKINNED, smooth(FALLS, STRUCK, hour));
+/** How wide it seems then, in Earth radii, and how far drawn out. */
+export const comesAs = (hour: number) => ({
+  wide: mix(OWN, SKINNED, smooth(FALLS, STRUCK, hour)),
+  drawn: DRAWN * smooth(DRAWS, TOUCH, hour),
+});
 /** What the other world is like on its way. */
 export const comer = (hour: number) => ({
   heat: 0.5 + 0.12 * smooth(6, 9, hour),
@@ -202,12 +253,12 @@ export function ballsAt(now: Moment, view: View, run: Run | undefined, small: bo
   const { hour } = now;
   const world = back(view.turn);
   const { across, down, span } = stands(view, small);
-  if (hour < MADE)
+  if (hour < TOUCH)
     return [
       {
         ...comer(hour),
         at: comesAt(hour, view, run, small),
-        wide: comesWide(hour),
+        ...comesAs(hour),
         skin: world,
         // As the last day ends it is as pale as the Moon it follows on from.
         pale: smooth(5.4, 2.4, hour),
@@ -215,7 +266,6 @@ export function ballsAt(now: Moment, view: View, run: Run | undefined, small: bo
         ember: 0,
         lump: false,
         rough: 0,
-        gone: smooth(STRUCK, MADE, hour),
       },
     ];
   const balls: Ball[] = [];
@@ -235,6 +285,7 @@ export function ballsAt(now: Moment, view: View, run: Run | undefined, small: bo
       balls.push({
         at,
         wide: size,
+        drawn: 0,
         skin: world,
         heat: tone,
         open: n ? 0.8 : MOON.open(hour),
@@ -243,13 +294,20 @@ export function ballsAt(now: Moment, view: View, run: Run | undefined, small: bo
         shines: 1 + 1.3 * smooth(22.5, 24, hour),
         ember: 0.5 * now.heat * smooth(18, 15, hour),
         lump: n > 0,
-        rough: n ? 0.45 : 0.7 * (1 - MOON.grown(hour)),
-        gone: 0,
+        rough: 0.45 * (n ? 1 : 1 - MOON.grown(hour)),
       });
     }
   }
   return balls.sort((a, b) => b.at[2] - a.at[2]);
 }
+
+/** How far in the rim of a lumpy ball lies at an angle, 0 to 1. Each wave round it is low enough that
+ * the rim still curves outward everywhere: no side of it is flat. */
+const lumpy = (angle: number, own: number) =>
+  0.42 +
+  0.18 * Math.sin(2 * angle + own) +
+  0.1 * Math.sin(3 * angle - 1.7 * own) +
+  0.03 * Math.sin(5 * angle + 2.3 * own);
 
 /** Paints balls a row at a time into light. */
 export function createBalls(inks: Inks, maps: Maps, width: number, height: number) {
@@ -272,52 +330,41 @@ export function createBalls(inks: Inks, maps: Maps, width: number, height: numbe
     const { lens } = view;
     const dy = (height / 2 - y - 0.5) / lens;
     const near = (ball.wide / bz) * lens;
-    if (Math.abs(height / 2 - (by / bz) * lens - y) > near * 1.1 + 2) return;
+    const most = near * (1.1 + ball.drawn) + 2;
+    if (Math.abs(height / 2 - (by / bz) * lens - y) > most) return;
     const middle = (bx / bz) * lens + width / 2;
+    const middleY = height / 2 - (by / bz) * lens - 0.5;
     const [from, to] = [
-      Math.max(0, Math.floor(middle - near * 1.1 - 2)),
-      Math.min(width, Math.ceil(middle + near * 1.1 + 2)),
+      Math.max(0, Math.floor(middle - most)),
+      Math.min(width, Math.ceil(middle + most)),
     ];
-    const own = bx * bx + by * by + bz * bz - ball.wide ** 2;
     const [sx, sy, sz] = now.sun;
     const [k0, k1, k2] = ball.skin;
-    const [ex, ey, ez] = [view.earth[0] - bx, view.earth[1] - by, view.earth[2] - bz];
-    const away = Math.hypot(ex, ey, ez);
+    const [ex, ey, ez] = unit([view.earth[0] - bx, view.earth[1] - by, view.earth[2] - bz]);
+    const meets = meeting(ball, view.earth);
     const sharp = sharpness(near);
     let last = Number.NaN;
     for (let x = from; x < to; x++) {
       const dx = (x + 0.5 - width / 2) / lens;
-      const size = dx * dx + dy * dy + 1;
-      const along = (dx * bx + dy * by + bz) / size;
-      const over = along * along - own / size;
+      meets(dx, dy);
       const above = heights[x] as number;
       heights[x] = Number.NaN;
       if (
-        over <=
-        ball.wide ** 2 *
-          (ball.gone * RIM +
-            ball.rough *
-              noise3(((x - middle) / near) * 1.7 + 50 * ball.wide, ((y - 0.5) / near) * 1.7, 3))
+        met.over <= 0 ||
+        (met.over < ball.rough &&
+          met.over < ball.rough * lumpy(Math.atan2(y - middleY, x - middle), 20 * ball.wide))
       ) {
         last = Number.NaN;
         continue;
       }
-      const t = along - Math.sqrt(over);
+      const { t, nx, ny, nz } = met;
       if (t > (deep[x] as number)) continue;
-      const [nx, ny, nz] = [
-        (dx * t - bx) / ball.wide,
-        (dy * t - by) / ball.wide,
-        (t - bz) / ball.wide,
-      ];
-      unfold(
-        k0[0] * nx + k0[1] * ny + k0[2] * nz,
-        k1[0] * nx + k1[1] * ny + k1[2] * nz,
-        k2[0] * nx + k2[1] * ny + k2[2] * nz,
-      );
+      const own: Vector = [met.x, met.y, met.z];
+      unfold(dot(k0, own), dot(k1, own), dot(k2, own));
       const { u, v } = spot;
       groundAt(maps, u, v, ball, sharp);
       const { fine, high, scar, melt } = ground;
-      const toEarth = (nx * ex + ny * ey + nz * ez) / away;
+      const toEarth = nx * ex + ny * ey + nz * ez;
       const rise = riseOf(ball.scars, ball.pale, near);
       const slope = slopeOf(rise, last, above, now.sun);
       last = rise;

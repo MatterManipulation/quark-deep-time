@@ -25,8 +25,8 @@ const GRAINS = 7;
 const FREED = RING.free(24);
 /** How long a grain takes to fall to a clump, in hours. */
 const FALLS = 0.9;
-/** Bodies or grains gone through at a step. */
-const MANY = 750;
+/** Bodies or grains gone through at a step, as they are laid and as they are made. */
+const [MANY, MADE] = [750, 300];
 
 /** Places of the map of how thick the ring lies, out from the Earth and round it, and how far
  * from its middle that begins and goes. */
@@ -80,7 +80,7 @@ const grains = keep(function* (): Steps<{ all: Float32Array; owes: Float32Array;
   const orbits: number[] = [];
   let way = 0;
   for (let n = 0; n < count; n++) {
-    if (n % MANY === 0) yield;
+    if (n % MADE === 0) yield;
     const [i, j, k] = [n * 3, n * 3 + 1, n * 3 + 2];
     const p: Vector = [places[i] as number, places[j] as number, places[k] as number];
     const v: Vector = [
@@ -137,7 +137,7 @@ const grains = keep(function* (): Steps<{ all: Float32Array; owes: Float32Array;
   // Which clump each grain falls to, if any, and when: those that pass near one, sooner or later.
   const owes = new Float32Array(all.length / KEPT);
   for (let n = 0; n < owes.length; n++) {
-    if (n % MANY === 0) yield;
+    if (n % MADE === 0) yield;
     const o = n * KEPT;
     const which = hash(n, 5) < 0.42 ? 0 : 1 + Math.floor(hash(n, 7) * (CLUMPS.length - 1));
     const clump = CLUMPS[which] as (typeof CLUMPS)[number];

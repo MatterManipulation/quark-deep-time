@@ -7,30 +7,12 @@ import { type Inks, inksOf, TONES } from "./moonbirth-inks.ts";
 import { createLife } from "./moonbirth-life.ts";
 import { mapsFor } from "./moonbirth-maps.ts";
 import { createMelt } from "./moonbirth-melt.ts";
-import {
-  type Ball,
-  ballsAt,
-  comesAt,
-  comesWide,
-  createBalls,
-  falls,
-  seenFrom,
-} from "./moonbirth-moons.ts";
+import { type Ball, ballsAt, comesAs, createBalls, falls, seenFrom } from "./moonbirth-moons.ts";
 import { createRing, type Hides, ringInSteps } from "./moonbirth-ring.ts";
 import { createSky } from "./moonbirth-sky.ts";
 import { type Marks, stirring } from "./moonbirth-stir.ts";
-import { BEHIND, CLASH, type Moment, momentAt, SHOWN, storyAt } from "./moonbirth-story.ts";
-import {
-  after,
-  angle,
-  back,
-  type Turn,
-  turned,
-  unit,
-  type Vector,
-  type View,
-  viewOf,
-} from "./moonbirth-view.ts";
+import { BEHIND, CLASH, type Moment, momentAt, SHOWN, storyAt, TOUCH } from "./moonbirth-story.ts";
+import { after, angle, back, type Turn, turned, type View, viewOf } from "./moonbirth-view.ts";
 import type { Scene } from "./SceneStage.tsx";
 import { smooth } from "./scene-noise.ts";
 import { keep, type Steps } from "./steps.ts";
@@ -47,6 +29,8 @@ const TICK = 1 / 28_800;
 const MINUTE = 1 / 60;
 /** How far the hour may be from where the picture is and still be followed at a walk. */
 const JUMPED = 0.03;
+/** From one hour to another the short way round the clock, back below 0. */
+const onward = (from: number, to: number) => ((((to - from) % 24) + 36) % 24) - 12;
 /** When in the run nothing of the other world is whole any more. */
 const WHOLE = 1.5;
 /** How far the Earth's pole leans from the disc's, in radians, and how often it turns in a day,
@@ -151,8 +135,8 @@ export function createMoonbirth(
       }
       // The clock tells minutes; between them the hour goes on by itself.
       const goes = passed > 0 && passed < 80 ? hour + passed * TICK : told;
-      const now = Math.max(told, Math.min(told + MINUTE, goes));
-      if (!shown || !(Math.abs(now - begun) < JUMPED)) {
+      const now = told + Math.max(0, Math.min(MINUTE, onward(told, goes)));
+      if (!shown || !(Math.abs(onward(begun, now)) < JUMPED)) {
         begin(now);
         finish();
         painter.get().leap();
@@ -200,7 +184,7 @@ function* compose(
   });
   const blast = keep(function* () {
     const run = yield* falling.steps();
-    const hit = unit(run.theia(0.4));
+    const { hit } = run;
     const flow = createFlow(inks, maps, run, width, height);
     const melt = createMelt(inks, run, width, height, small, hit);
     yield* melt.ahead();
@@ -252,12 +236,11 @@ function* compose(
     yield;
     flow.clear();
     melt.clear();
-    // Until they touch the other world is seen nearer by than the run has it.
-    const [comes, real] = [comesAt(now.hour, view, run, small), seenFrom(view, run.theia(at))];
-    const aside: Vector =
-      time < 0 ? [comes[0] - real[0], comes[1] - real[1], comes[2] - real[2]] : [0, 0, 0];
-    const seat = { at: comes, wide: comesWide(now.hour), aside };
-    if (whole) yield* flow.lay(bodies, view, hit, time, seat);
+    if (whole && now.hour >= TOUCH)
+      yield* flow.lay(bodies, view, hit, time, {
+        ...comesAs(now.hour),
+        at: seenFrom(view, run.carried(at)),
+      });
     const lamps =
       time > 0 ? yield* melt.lay(bodies, view, shapes.shape, time, now, wave, flow.hides) : [];
     return {

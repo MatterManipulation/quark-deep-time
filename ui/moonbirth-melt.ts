@@ -103,7 +103,7 @@ export function createMelt(
   /** Works out all that is the same at every time. */
   const made = keep(function* () {
     for (let r = 0; r < rows; r++) {
-      if (r % 200 === 0) yield;
+      if (r % 100 === 0) yield;
       let [xx, xy, xz, yy, yz, zz, sum] = [0, 0, 0, 0, 0, 0, 0];
       for (let k = 0; k < BESIDE; k++) {
         const n = beside[r * BESIDE + k] as number;
@@ -152,7 +152,7 @@ export function createMelt(
     const next = pixelArt.seeded(0x3e17);
     const hashed = pixelArt.hash;
     for (let n = 0; n < count; n++) {
-      if (n % 500 === 0) yield;
+      if (n % 200 === 0) yield;
       const r = Math.floor(n / per);
       const far = 0.72 * (apart[r] as number) * Math.cbrt(next());
       const up = next() * 2 - 1;
