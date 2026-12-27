@@ -82,7 +82,7 @@ A volcano breaks the sea in the small hours. It is green by the morning, wears d
 
 **Old Light**, for Andromeda, is named for the light we see from it, which left two and a half million years ago. Its ground is the warm near-black of the dust between its arms, its accent the gold of the old stars in its core.
 
-![Jira's window in Old Light, a rocket team's issues beside a telemetry bug and its comments, with Andromeda glowing through the glass](.github/readme/old-light.png)
+![Settings in Old Light, with Andromeda glowing through the glass](.github/readme/old-light.png)
 
 **Dark Flow** is named for a claimed drift of galaxy clusters toward something beyond what we can ever see. Its ground is a murky olive-black, its accent an ultraviolet glow.
 
