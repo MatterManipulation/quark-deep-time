@@ -84,9 +84,9 @@ export function paintFalls(
   sunlit: Float32Array,
   { glint }: Living,
 ) {
-  const { eye, seen, land, place, reefAge, lights, light } = sea;
+  const { eye, seen, land, place, age, lights, light } = sea;
   const { width, height, focal } = eye;
-  const flows = smooth(9.2, 10.6, reefAge) * (1 - smooth(13.4, 14.6, reefAge));
+  const flows = smooth(9.2, 10.6, age) * (1 - smooth(13.4, 14.6, age));
   if (flows <= 0) return;
   const { beam, shed } = light;
   const { foam } = lights.kinds;
@@ -179,7 +179,7 @@ export function paintFalls(
         const rise = (shown.y - y) / size;
         const aside = (x - shown.x) / size + Math.max(0, rise) * 0.35;
         const off = aside ** 2 * 0.9 + rise ** 2 * (rise > 0 ? 0.35 : 3);
-        const rags = grain((x / size) * 3 + n * 30, (y / size) * 3 + reefAge * 60);
+        const rags = grain((x / size) * 3 + n * 30, (y / size) * 3 + age * 60);
         const by = 0.42 * flows * full ** 0.7 * Math.exp(-off * 1.5) * smooth(0.15, 0.8, rags);
         if (by > 0.01) lay(at, shade, by);
       }

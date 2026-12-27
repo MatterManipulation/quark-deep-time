@@ -1,7 +1,7 @@
 import { pixelArt } from "@matter/ui";
 import { gradual } from "./island-growing.ts";
 import type { Light, Lights } from "./island-light.ts";
-import { type Eye, grain } from "./island-view.ts";
+import { type Eye, grain, type Place, type Seen } from "./island-view.ts";
 import { noise, smooth } from "./scene-noise.ts";
 
 const { hash, threshold } = pixelArt;
@@ -54,6 +54,8 @@ export interface Plume {
   /** How thick it is, 0–1, and how much fire lights it from under. */
   thick: number;
   fire: number;
+  /** How much of its light the air about it is seen to take, 0–1. */
+  shines: number;
   /** How many puffs it is made of. */
   puffs: number;
   /** How dark with ash, 0–1. */
@@ -135,7 +137,7 @@ export function paintPlume(
   turn: number | undefined,
   smoke: Smoke,
   { kinds, ink }: Lights,
-  { beam, shed, lamp, foot: air }: Light,
+  { beam, shed, lamp, day, foot: air }: Light,
 ) {
   const lumps = billows.whole();
   const side = turn === undefined ? 1 : TURNS;
@@ -201,11 +203,18 @@ export function paintPlume(
       }
   }
   const { cloud, basalt, lava, ember, molten } = kinds;
+  // Steam before the sun shines through; ash does not.
+  const through = 0.9 * smooth(0.2, 0.7, lamp[2]) * smooth(0, 0.2, day) * smooth(0.3, 0, ash);
   for (let py = top; py <= last; py++) {
     const rise = Math.max(0, y - py);
+    const thin = lerp(2.4, 0.95, smooth(0.15, 0.95, rise / tall));
+    // Fire lights every billow from below and glows through the folds between them: hard at
+    // the vent, and less and less as the column climbs.
+    const hard = Math.exp(-rise / (tall * 0.09));
+    const soft = Math.exp(-rise / (tall * 0.24));
     for (let px = left + skip(left, py, turn); px <= end; px += side) {
       const at = py * width + px;
-      const thin = lerp(2.4, 0.95, smooth(0.15, 0.95, rise / tall));
+      if (smoke.thick[at] === 0) continue;
       const dense = (1 - Math.exp(-(smoke.thick[at] as number) * thin)) * thick;
       // So little would be a scatter of dots.
       if (dense < 0.09) continue;
@@ -217,14 +226,9 @@ export function paintPlume(
         1,
         nx * lamp[0] + ny * lamp[1] - 0.6 * lamp[2] * Math.sqrt(Math.max(0, 1 - nx * nx - ny * ny)),
       );
-      // Fire lights every billow from below and glows through the folds between them: hard at
-      // the vent, and less and less as the column climbs.
       const fold = smooth(0.62, 0.2, smoke.lump[at] as number);
       const below = smooth(0.3, -0.9, ny);
-      const under =
-        fire *
-        (Math.exp(-rise / (tall * 0.09)) * (0.8 + 0.6 * below) +
-          Math.exp(-rise / (tall * 0.24)) * (0.95 * below + 0.22 * fold));
+      const under = fire * (hard * (0.8 + 0.6 * below) + soft * (0.95 * below + 0.22 * fold));
       const crease = 0.66 + 0.34 * smooth(0.12, 0.6, smoke.lump[at] as number);
       const [ashen, white, red] = [
         ash * (0.7 + 0.3 * fold),
@@ -235,7 +239,7 @@ export function paintPlume(
         const own = lerp(cloud[c], basalt[c] * 1.3, ashen) * crease;
         const flame = lerp(ember[c], lerp(lava[c], molten[c], white), red);
         const v =
-          own * beam[c] * lit * 1.05 +
+          own * beam[c] * (lit * 1.05 + through) +
           shed[c] * (0.74 + 0.36 * ny) * crease * (1 - ash * 0.42) +
           flame * under * 0.86;
         return lerp(v, air[c], haze);
@@ -290,22 +294,66 @@ export function paintSparks(
   }
 }
 
+/** How far about a vent under the sea its light comes up through the water, in kilometres. */
+const WELLS = 2.3;
+/** Lets the glow of a vent up through the sea before it breaks the surface, `age` below 0, with
+ * the water about it clouded pale. */
+export function upwell(
+  rgb: Float32Array,
+  { width, height, focal, horizon, ahead, up }: Eye,
+  { far }: Seen,
+  { back, aside }: Place,
+  age: number,
+  { kinds }: Lights,
+  { shed, beam }: Light,
+) {
+  const share = smooth(-1, -0.1, age) * (1 - smooth(0.4, 1.4, age));
+  if (share <= 0) return;
+  const { lava, molten, shallow } = kinds;
+  const vent = aside + 0.5;
+  const reach = WELLS * lerp(0.6, 1, share);
+  const [top, foot] = [back + reach * 2, back - reach * 2].map(
+    (z) => horizon + (focal * up) / z,
+  ) as [number, number];
+  for (let y = Math.max(horizon, Math.floor(top)); y < Math.min(height, foot); y++) {
+    const z = (focal * up) / (y + 0.5 - horizon);
+    const middle = ahead + (vent * focal) / z;
+    const wide = (reach * 2 * focal) / z;
+    for (let x = Math.max(0, Math.floor(middle - wide)); x < Math.min(width, middle + wide); x++) {
+      const at = y * width + x;
+      if ((far[at] as number) > 0) continue;
+      const wx = ((x + 0.5 - ahead) / focal) * z - vent;
+      const torn = 0.35 + 1.3 * grain(wx * 3.1 + 40, (z - back) * 2.5 + 60);
+      const off = Math.max(0, Math.hypot(wx, z - back - 0.2) / reach + 0.45 * (1 - torn));
+      const cloudy = 0.6 * share * Math.exp(-off * off * 1.6) * torn;
+      const glows = 1.15 * share * Math.exp(-off * off * 7) * torn;
+      for (let c = 0; c < 3; c++) {
+        const pale =
+          (shallow[c] as number) * ((beam[c] as number) * 0.35 + (shed[c] as number) * 0.8);
+        const hot = lerp(lava[c] as number, molten[c] as number, 0.35 * share) * 1.1;
+        const v = lerp(rgb[at * 3 + c] as number, pale, Math.min(1, cloudy));
+        rgb[at * 3 + c] = lerp(v, hot, Math.min(1, glows));
+      }
+    }
+  }
+}
+
 /** Fills the damp air about a vent with its light, in rows `from` to `to`. */
 export function glow(
   rgb: Float32Array,
   from: number,
   to: number,
   { width }: Eye,
-  { x, y, tall, fire }: Plume,
+  { x, y, tall, shines }: Plume,
   { kinds }: Lights,
 ) {
-  if (fire <= 0) return;
+  if (shines <= 0) return;
   const { ember, lava } = kinds;
   const reach = tall * 1.5;
   for (let py = Math.max(from, Math.floor(y - reach)); py < Math.min(to, y + reach); py++)
     for (let px = Math.max(0, Math.floor(x - reach)); px < Math.min(width, x + reach); px++) {
       const out = Math.hypot(px - x, (py - y) * (py < y ? 0.8 : 1.5)) / tall;
-      const air = 0.42 * Math.exp(-out * 3.4) * smooth(1.5, 0.8, out) * fire;
+      const air = 0.42 * Math.exp(-out * 3.4) * smooth(1.5, 0.8, out) * shines;
       const at = (py * width + px) * 3;
       for (let c = 0; c < 3; c++)
         rgb[at + c] =

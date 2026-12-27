@@ -46,12 +46,14 @@ export function rockAt(k: number, j: number): number {
  * thrown up the rocks and drawn back off them, spray in the air over it, and on the beach
  * thin lines of foam running in. */
 export function breakShore(rgb: Float32Array, sea: Sea, { surf }: Living) {
-  const { eye, seen, place, reefAge, lights, light, shadow } = sea;
+  const { eye, seen, place, age, lights, light, shadow } = sea;
   const { width, height, focal, horizon, ahead, up } = eye;
-  const open = 1 - 0.92 * reefAt(reefAge).made;
+  const open = 1 - 0.92 * reefAt(age).made;
   if (open < 0.2) return;
-  const { beam, shed, day } = light;
-  const { foam } = lights.kinds;
+  const { beam, shed, day, night } = light;
+  const { foam, glow } = lights.kinds;
+  // Plankton lights where the water is stirred, once the lava is out and it is dark enough.
+  const alive = 0.75 * night * smooth(5.6, 7.2, age);
   // How much is thrown up at each column of the stage, where, and how large it is there.
   const thrown = new Float32Array(width);
   const feet = new Float32Array(width);
@@ -90,10 +92,13 @@ export function breakShore(rgb: Float32Array, sea: Sea, { surf }: Living) {
         (ends[x] as number) *
         lerp(1, 0.35, bay);
       const sunny = shadow(wx + place.aside, z);
-      const lit = [0, 1, 2].map(
-        (c) =>
+      const lit = [0, 1, 2].map((c) =>
+        lerp(
           (foam[c] as number) *
-          ((beam[c] as number) * (0.35 + 0.85 * sunny) + (shed[c] as number) * 1.1),
+            ((beam[c] as number) * (0.35 + 0.85 * sunny) + (shed[c] as number) * 1.1),
+          glow[c] as number,
+          alive,
+        ),
       ) as [number, number, number];
       // Each wave goes up in a few fans, some high, most low.
       const fan = smooth(0.42, 0.8, grain(k * 2.6 + 50, 31) * 0.7 + grain(k * 9, 77) * 0.4);

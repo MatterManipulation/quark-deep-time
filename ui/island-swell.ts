@@ -1,8 +1,5 @@
+import { ROUND } from "./island-story.ts";
 import type { Eye } from "./island-view.ts";
-
-/** How far away the next island of the chain is born from the last, in kilometres: the sea is
- * the same there, so the day can come round. */
-export const CHAIN = 40;
 
 /** The trains of swell and wind waves: how long each is in kilometres, how it heads, in
  * degrees right of straight away from the eye, and how steep it is. The small ones run far
@@ -20,7 +17,7 @@ export const TRAINS = (
 ).map(([long, heads, steep]) => {
   const turn = (heads * Math.PI) / 180;
   const by = (2 * Math.PI) / long;
-  const round = (2 * Math.PI) / CHAIN;
+  const round = (2 * Math.PI) / ROUND;
   const kz = Math.max(1, Math.round((by * Math.cos(turn)) / round)) * round;
   // In deep water long waves outrun short ones: this is how fast each turns, a second.
   const pace = Math.sqrt((9.81 * by) / 1000);

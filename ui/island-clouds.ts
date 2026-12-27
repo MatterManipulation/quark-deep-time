@@ -201,7 +201,15 @@ export interface Cloud {
   life: readonly (readonly [number, number])[];
 }
 
-const ALWAYS = [[0, 1]] as const;
+/** When the clouds out at sea have thinned away for the night: those that come up after
+ * it need not stand where the last ones went. */
+const CLEAR = 2.5;
+const OUT = [
+  [CLEAR - 1.3, 1],
+  [CLEAR - 0.1, 0],
+  [CLEAR + 0.1, 0],
+  [CLEAR + 1.3, 1],
+] as const;
 /** The cloud a mountain gathers in the day, and lets go in the evening. */
 const CAP: Cloud["life"] = [
   [7.2, 0],
@@ -251,7 +259,7 @@ function gather(focal: number, small: boolean): Cloud[] {
       sun: new Float32Array(width * height),
       sky: new Float32Array(width * height),
     }));
-    return { heap, lit, life: where.caught ? CAP : ALWAYS, ...where };
+    return { heap, lit, life: where.caught ? CAP : OUT, ...where };
   };
   return [
     cloud(0.06, 170, 1.3, [22, 7], 0.6, 21, 0.03),
@@ -305,7 +313,8 @@ export function paintCloud(
 ) {
   const { width, height } = eye;
   const { caught, at, drift, life, solid } = cloud;
-  const share = shareAt(life, hour);
+  // It takes a mountain to hold one.
+  const share = shareAt(life, hour) * (caught ? smooth(0.6, 1.5, peak) : 1);
   if (share <= 0) return;
   const [heap, lit] = [cloud.heap.whole(), cloud.lit()];
   shine(heap, light, lit);
@@ -313,9 +322,10 @@ export function paintCloud(
   const foot = caught ? peak + cloud.foot : cloud.foot;
   const { sun, beam, shed, away } = light;
   const span = width + heap.width;
+  const along = hour < CLEAR ? hour + 24 : hour;
   const middle = caught
     ? eye.ahead + ((place.aside + at) * eye.focal) / z
-    : (((((at + drift * hour) * width + heap.width / 2) % span) + span) % span) - heap.width / 2;
+    : (((((at + drift * along) * width + heap.width / 2) % span) + span) % span) - heap.width / 2;
   const left = Math.round(middle - heap.width / 2);
   const top = Math.round(eye.horizon + (eye.focal * (eye.up - foot)) / z) - heap.height;
   const haze = 1 - Math.exp(-Math.max(0, z - 4) / 110);
@@ -323,7 +333,7 @@ export function paintCloud(
   const need = lerp(0.8, 0, share);
   const bearing = Math.atan2(sun[0], sun[2]);
   // One the mountain holds is for ever blown off it and made anew.
-  const blown = caught ? hour * 26 : hour * 4;
+  const blown = caught ? hour * 26 : along * 4;
   for (let y = 0, i = 0; y < heap.height; y++)
     for (let x = 0; x < heap.width; x++, i++) {
       const deep = heap.thick[i] as number;

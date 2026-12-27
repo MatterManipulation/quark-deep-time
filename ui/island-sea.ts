@@ -5,7 +5,6 @@ import { backlit } from "./island-rays.ts";
 import { bed, bedAt, inside, read, reefAt } from "./island-reef.ts";
 import { layersAt } from "./island-sky.ts";
 import {
-  CHAIN,
   FACES,
   join,
   LEAN_X,
@@ -21,9 +20,6 @@ import { smooth } from "./scene-noise.ts";
 
 const { hash } = pixelArt;
 const lerp = (from: number, to: number, by: number) => from + (to - from) * by;
-
-/** Where the next island of the chain is born, from the last. */
-export const NEXT: Place = { back: CHAIN, aside: 2.6 };
 
 /** Light that comes back out of the sea for each depth, by the metre's root: sand near the
  * surface shows its own colour, and red goes first. */
@@ -102,8 +98,10 @@ export interface Sea {
   seen: Seen;
   land: Land;
   ground: Float32Array;
-  /** Where the land lies, and the reef, which is the old island's until the eye has left it. */
+  /** Where the land lies and how old it is, and the reef, which is the old island's until the
+   * eye has left it. */
   place: Place;
+  age: number;
   reefPlace: Place;
   /** How far the eye has come along the chain, in kilometres. */
   gone: number;
@@ -334,14 +332,12 @@ export function paintSea(
   living: Living,
   seconds: number,
 ) {
-  const { eye, seen, reefPlace, reefAge, lights, light } = sea;
+  const { eye, seen, reefPlace, lights, light } = sea;
   const { width, horizon } = eye;
   const { kinds } = lights;
-  const { beam, shed, night, day } = light;
+  const { beam, shed, day } = light;
   const { row, readSpot, lightSpot } = reader(sea);
   const stand = () => standing(eye, spot.z, spot.across, spot.turns, spot.steeps, seconds);
-  // Plankton lights where the water is stirred, once it is dark enough to see.
-  const alive = night * smooth(12, 20, reefAge) * (1 - smooth(25.5, 26.5, reefAge));
   for (let y = Math.max(from, horizon); y < to; y++) {
     const along = row(y);
     const { z, rj, deepen, haze } = along;
@@ -372,19 +368,17 @@ export function paintSea(
       const surf = Math.max(bed.surf, cap * 0.8);
       const surfing = surf > 0.05 && isle <= 0;
       const spark = hash(x, y);
-      const stirred =
-        spark < 0.14 * alive * sheltered * smooth(0.6, 0.78, grain(rk * 0.5 + 20, rj * 0.5));
-      const glints =
-        isle <= 0 && !surfing && (spark < Math.min(0.4, (glitter + flame) * 0.3) || stirred);
+      const glints = isle <= 0 && !surfing && spark < Math.min(0.4, (glitter + flame) * 0.3);
       const seenAt = at * 3;
       const palms = smooth(0.16, 0.24, isle);
       const shade = 1.4 * grain(rk * 9, rj * 9) - 0.3;
+      const drift = 0.95 + 0.25 * grain(rk * 1.3 + 9, rj * 1.3) + 0.12 * grain(rk * 7, rj * 7);
       for (let c = 0; c < 3; c++) {
         let v = hue[c] as number;
         if (isle > 0) {
           const bright = (beam[c] as number) * 0.8 * sunny + (shed[c] as number) * 0.66;
           const leaf = lerp(kinds.forest[c] as number, kinds.meadow[c] as number, shade);
-          v = lerp((kinds.sand[c] as number) * 1.15, leaf, palms) * bright;
+          v = lerp((kinds.sand[c] as number) * drift, leaf, palms) * bright;
         }
         rgb[seenAt + c] = v;
       }
@@ -393,15 +387,13 @@ export function paintSea(
       moving.at.push(at);
       if (surfing) {
         const uneven = grain(rk * 0.6 + 13, rj * 0.6) * 0.8 + grain(rk * 2.3 + 3, rj * 2.3) * 0.6;
-        moving.most.push(
-          Math.min(1, surf * smooth(lerp(0.2, 0.5, alive), 0.8, uneven) * 1.5) * (1 - haze),
-        );
+        moving.most.push(Math.min(1, surf * smooth(0.2, 0.8, uneven) * 1.5) * (1 - haze));
         moving.turn.push(grain(rk * 0.22 + 40, rj * 0.22) * 5 + line * 4.5);
         for (let c = 0; c < 3; c++) {
           const lit =
             ((beam[c] as number) * 1.5 * sunny + (shed[c] as number) * 1.3) *
             (kinds.foam[c] as number);
-          moving.light.push(lerp(lit, kinds.glow[c] as number, alive * 0.8));
+          moving.light.push(lit);
         }
         continue;
       }
@@ -412,7 +404,7 @@ export function paintSea(
           flame > glitter
             ? (kinds.molten[c] as number) * 0.7
             : (beam[c] as number) * (0.7 + glitter * 0.6);
-        moving.light.push(stirred ? (kinds.glow[c] as number) : (hue[c] as number) + thrown);
+        moving.light.push((hue[c] as number) + thrown);
       }
     }
   }

@@ -140,28 +140,56 @@ export function bedAt(
   }
 }
 
-/** Raises the trees of the islets in rows `from` to `to` off their sand: a low thicket, and
- * here and there a palm standing over it. */
+/** Where palms may stand on the reef's flat, by the map, far ones first: they keep their places
+ * as the eye passes. */
+const palmsOf = (() => {
+  let last: { land: Land; palms: readonly (readonly [number, number])[] } | undefined;
+  return (land: Land) => {
+    if (last?.land === land) return last.palms;
+    const palms: [number, number][] = [];
+    for (let j = CELLS - 4; j > 2; j--)
+      for (let k = 3; k < CELLS - 3; k++) {
+        if (hash(k + 13, j + 5) > 0.5) continue;
+        const out = land.shore[j * CELLS + k] as number;
+        if (out > -0.8 && out < 1.3) palms.push([k + hash(k, j + 31), j + hash(k + 57, j)]);
+      }
+    last = { land, palms };
+    return palms;
+  };
+})();
+
+/** Raises the trees of the islets in rows `from` to `to` off their sand: a low thicket of
+ * crowns, and here and there a palm standing over it. */
 export function raisePalms(rgb: Float32Array, from: number, to: number, sea: Sea) {
   const { eye, seen, land, reefPlace, reefAge, lights, light } = sea;
   const { width, focal, horizon, ahead, up } = eye;
   const reef = reefAt(reefAge);
   if (reef.isles <= 0) return;
-  const { forest, meadow } = lights.kinds;
+  const { forest, crowns } = lights.kinds;
   const { beam, shed } = light;
-  for (let y = Math.max(from, horizon + 4); y < to; y++) {
+  const leaf = (x: number, y: number, bright: number) => {
+    const at = (y * width + x) * 3;
+    if (x < 0 || x >= width || y < 0) return;
+    for (let c = 0; c < 3; c++)
+      rgb[at + c] =
+        lerp(forest[c] as number, crowns[c] as number, bright) *
+        ((beam[c] as number) * bright * 1.2 + (shed[c] as number) * (0.4 + 0.4 * bright));
+  };
+  const first = Math.max(from, horizon + 4);
+  const standing = new Map<number, (readonly [number, number])[]>();
+  for (const palm of palmsOf(land)) {
+    const z = (palm[1] - MIDDLE) * CELL + reefPlace.back;
+    const y = z > 0 ? Math.floor(horizon + (focal * up) / z) : -1;
+    if (y < first || y >= to) continue;
+    const row = standing.get(y);
+    if (row) row.push(palm);
+    else standing.set(y, [palm]);
+  }
+  for (let y = first; y < to; y++) {
     const z = (focal * up) / (y + 0.5 - horizon);
     const rj = (z - reefPlace.back) / CELL + MIDDLE;
     if (rj < 2 || rj > CELLS - 3) continue;
     const tall = (focal * 0.04) / z;
-    const leaf = (x: number, y: number, bright: number) => {
-      const at = (y * width + x) * 3;
-      if (x < 0 || x >= width || y < 0) return;
-      for (let c = 0; c < 3; c++)
-        rgb[at + c] =
-          lerp(forest[c] as number, meadow[c] as number, bright * 0.6) *
-          ((beam[c] as number) * bright * 1.2 + (shed[c] as number) * (0.4 + 0.4 * bright));
-    };
     for (let x = 0; x < width; x++) {
       const at = y * width + x;
       if ((seen.far[at] as number) > 0) continue;
@@ -169,20 +197,33 @@ export function raisePalms(rgb: Float32Array, from: number, to: number, sea: Sea
       bedAt(land, reef, rk, rj);
       const edge = smooth(0.16, 0.5, bed.isle);
       if (edge <= 0) continue;
-      const rise = Math.round(tall * edge * (0.5 + 0.9 * grain(rk * 6, rj * 6)));
-      for (let n = 0; n <= rise; n++)
-        leaf(x, y - n, n === rise ? 0.5 + 0.5 * hash(x, y) : 0.25 * hash(x, y - n));
-      if (tall < 2 || hash(x, y) > 0.05) continue;
-      const crown = y - rise - Math.round(tall * (0.5 + 0.6 * hash(y, x)));
-      for (let n = y - rise; n > crown; n--) leaf(x, n, 0.1);
-      for (const [dx, dy] of [
-        [0, 0],
-        [-1, 0],
-        [1, 0],
-        [-2, 1],
-        [2, 1],
-      ] as const)
-        leaf(x + dx, crown + dy, dy ? 0.3 : 0.8);
+      const crown = grain(rk * 2.6, rj * 2.6) * 0.65 + grain(rk * 6.5 + 40, rj * 6.5) * 0.35;
+      const rise = Math.round(tall * edge * (0.35 + 1.1 * crown));
+      for (let n = 0; n <= rise; n++) {
+        // Crowns stand close over each other, each with its own light top and dark foot.
+        const tops =
+          grain(rk * 3.4 + 20, rj * 1.3 - n * 0.3) * 0.5 +
+          grain(rk * 9.3, rj * 3.1 - n * 0.9) * 0.55;
+        leaf(x, y - n, smooth(0.34, 0.74, tops) * smooth(-3, rise, n));
+      }
+    }
+    if (tall < 1.6) continue;
+    for (const [k, j] of standing.get(y) ?? []) {
+      const x = Math.round((((k - MIDDLE) * CELL + reefPlace.aside) * focal) / z + ahead);
+      if (x < 0 || x >= width || (seen.far[y * width + x] as number) > 0) continue;
+      bedAt(land, reef, k, j);
+      if (bed.isle < 0.2) continue;
+      const high = Math.round(tall * (0.8 + 0.6 * hash(k | 0, (j | 0) + 9)));
+      const leans = (hash((k | 0) + 3, j | 0) - 0.35) * 0.4;
+      const reach = Math.max(1, Math.round(tall * 0.34));
+      for (let n = 0; n < high; n++) leaf(x + Math.round(leans * n * (n / high)), y - n, 0.12);
+      const [cx, cy] = [x + Math.round(leans * high), y - high];
+      // Its fronds arch over and hang, brightest where they turn up to the light.
+      for (let d = -reach; d <= reach; d++) {
+        const droop = Math.round((d / reach) ** 2 * reach * 0.7);
+        leaf(cx + d, cy + droop, 0.75 - 0.45 * Math.abs(d / reach));
+        if (reach > 2 && d % 2) leaf(cx + d, cy + droop + 1, 0.2);
+      }
     }
   }
 }

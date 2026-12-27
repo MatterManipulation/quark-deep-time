@@ -14,6 +14,7 @@ import {
   paintSparks,
   type Thrown,
   TURNS,
+  upwell,
   wipePlume,
 } from "./island-fire.ts";
 import { forest } from "./island-forest.ts";
@@ -26,7 +27,6 @@ import {
   gatherSwell,
   type Living,
   mirrorLand,
-  NEXT,
   nothingLiving,
   paintSea,
   type Sea,
@@ -35,6 +35,7 @@ import {
 import { breakShore } from "./island-shore.ts";
 import { paintBow, paintMoon, paintShafts, paintSky } from "./island-sky.ts";
 import { paintMilkyWay, paintStars, scatter } from "./island-stars.ts";
+import { momentAt } from "./island-story.ts";
 import { makeSwell, roll } from "./island-swell.ts";
 import { type Eye, grain, look, type Place, type Seen, shade } from "./island-view.ts";
 import type { Scene } from "./SceneStage.tsx";
@@ -45,55 +46,35 @@ const { rgb: channels } = pixelArt;
 const lerp = (from: number, to: number, by: number) => from + (to - from) * by;
 const stars = gradual(() => scatter(30000));
 
-/** By the hour, how far before the island the eye is, how far right of it the island lies, how
- * high the eye is, and how far down the stage the horizon lies. It keeps low, so the peaks
- * stand against the sky, and rises in the afternoon to look into the lagoon: all far too
- * slowly to see. */
-const STANDS = [
-  [0, 13, -0.6, 1, 0.52],
-  [3, 6.4, 0.5, 0.42, 0.6],
-  [5, 7, 0.6, 0.42, 0.62],
-  [7, 9.4, 1.4, 0.36, 0.65],
-  [9.5, 11, 1.8, 0.34, 0.67],
-  [13, 10.8, 1.9, 0.38, 0.66],
-  [15.8, 9.8, 2.6, 1.3, 0.38],
-  [18.4, 10.4, -0.6, 0.62, 0.5],
-  [21, 13, -0.6, 1, 0.52],
-  [24, 13, -0.6, 1, 0.52],
-] as const;
-function standAt(hour: number, small: boolean) {
-  let next = 1;
-  while (hour > (STANDS[next] as (typeof STANDS)[number])[0]) next++;
-  const [from, ...a] = STANDS[next - 1] as (typeof STANDS)[number];
-  const [to, ...b] = STANDS[next] as (typeof STANDS)[number];
-  const by = smooth(from, to, hour);
-  const [back, aside, up, level] = a.map((value, n) => lerp(value, b[n] as number, by)) as [
-    number,
-    number,
-    number,
-    number,
-  ];
-  return small
-    ? { back, aside: aside * 0.42, up: up * 1.35, level: level * 0.72 + 0.18 }
-    : { back, aside, up, level };
-}
-
 /** Where the neighbour stands from an island: on the sister chain beside its own. */
 const NEIGHBOUR: Place = { back: 32, aside: -15.5 };
-/** When the eye leaves the old island for the new, and has come to it, in hours. */
-const [LEAVES, COMES] = [0.15, 3];
 
-/** How often the picture is painted anew, in paintings an hour: oftener on the way. */
+/** How often the picture is painted anew, in paintings an hour: oftener from `FROM` to `TO`,
+ * while the eye is on its way and the fire comes up. */
 const [OFTEN, SELDOM] = [180, 110];
+const [FROM, TO] = [15.5, 19.5];
+const FIRST = FROM * SELDOM;
+const LAST = FIRST + (TO - FROM) * OFTEN;
+const STEPS = LAST + (24 - TO) * SELDOM;
 const stepOf = (hour: number) =>
-  Math.floor(hour < COMES ? hour * OFTEN : COMES * OFTEN + (hour - COMES) * SELDOM);
-const STEPS = COMES * OFTEN + (24 - COMES) * SELDOM;
+  Math.floor(
+    hour < FROM
+      ? hour * SELDOM
+      : hour < TO
+        ? FIRST + (hour - FROM) * OFTEN
+        : LAST + (hour - TO) * SELDOM,
+  );
 const hourOf = (step: number) =>
-  step < COMES * OFTEN ? step / OFTEN : COMES + (step - COMES * OFTEN) / SELDOM;
+  step < FIRST
+    ? step / SELDOM
+    : step < LAST
+      ? FROM + (step - FIRST) / OFTEN
+      : TO + (step - LAST) / SELDOM;
 /** How many steps the clock may run ahead before the picture catches up at once. */
 const BEHIND = 8;
-/** Ticks a new picture takes to come through the old, and ticks a second. */
-const [THROUGH, SECOND] = [8, 8];
+/** How many parts a new picture comes through the old in, how many ticks apart, and ticks a
+ * second. */
+const [THROUGH, APART, SECOND] = [8, 3, 8];
 const MINUTE = 60 * SECOND;
 /** How long the scene is prepared for at a time, in milliseconds: half a frame. */
 const SLICE = 8;
@@ -103,9 +84,9 @@ const BIRDS = 9;
 /** How many pixels a common stage has. */
 const COMMON = 576 * 360;
 
-/** An island's whole life in a day: fire breaks the sea in the small hours, a mountain
- * rises, greens, is carved by rain and sinks inside its reef, until at night a ring of
- * coral is left, and the sea glows farther on. */
+/** An island's whole life in a day: fire breaks the sea late in the afternoon and builds a cone
+ * into the sunset, a mountain rises in the night, greens, is carved by rain and sinks inside
+ * its reef, until a ring of coral is left, and the sea glows farther on. */
 export function createIsland(
   palette: ThemePalette,
   width: number,
@@ -163,8 +144,8 @@ export function createIsland(
   interface Shown {
     living: Living;
     fire: Fire | undefined;
-    /** Whether the island has life for birds to come to. */
-    birds: boolean;
+    /** How many birds there are. */
+    birds: number;
     light: Light;
     far: Uint8Array;
   }
@@ -176,17 +157,19 @@ export function createIsland(
   let jobs: (() => void)[] = [];
   let through = THROUGH;
 
-  /** The fire of the island being born at `hour`: this day's, or toward midnight the next. */
+  /** The fire of the island being born, at its `age`: a glow and steam while it is under the
+   * sea, and all of it soon after it breaks through. */
   const fireAt = (
     eye: Eye,
-    hour: number,
+    age: number,
     place: Place,
     peak: number,
     met: readonly number[],
+    { day }: Light,
   ): Fire | undefined => {
-    const age = hour > 12 ? hour - 24 : hour;
-    const strong = smooth(-2.2, -0.6, age) * (1 - smooth(4.6, 6.4, age));
-    const smoke = smooth(-2.2, -0.6, age) * (1 - smooth(7.6, 9.2, age));
+    const broken = smooth(-0.03, 0.5, age);
+    const strong = lerp(0.16 * smooth(-0.9, 0, age), 1, broken) * (1 - smooth(4.6, 6.4, age));
+    const smoke = lerp(0.5 * smooth(-0.9, 0, age), 1, broken) * (1 - smooth(7.6, 9.2, age));
     if (smoke <= 0) return undefined;
     const scale = eye.focal / place.back;
     const x = eye.ahead + (0.5 + place.aside) * scale;
@@ -202,8 +185,9 @@ export function createIsland(
       spread: lerp(0.19, 0.27, strong),
       lean: lerp(0.8, 0.34, strong),
       thick: lerp(0.45, 1, strong) * smooth(0, 0.3, smoke),
+      shines: strong * (1 - 0.5 * day),
       fire: strong,
-      ash: 0.55 * smooth(3.4, 0.6, age) * strong,
+      ash: 0.55 * smooth(3.4, 0.6, age) * strong * broken,
       haze,
       puffs: 110,
     };
@@ -214,11 +198,12 @@ export function createIsland(
       return {
         x: eye.ahead + (((i % CELLS) - MIDDLE) * CELL + place.aside) * by,
         y: eye.horizon + eye.up * by,
-        tall: by * 0.16 * (1 + hour) * size,
+        tall: by * 0.11 * (1 + age) * size,
         foot: by * 0.035,
         spread: 0.3,
         lean: 0.6,
-        thick: 0.85 * strong,
+        thick: 0.62 * strong * smooth(0.5, 1.3, age),
+        shines: 0,
         fire: 0.42 * strong,
         ash: 0,
         haze,
@@ -227,7 +212,7 @@ export function createIsland(
     });
     return {
       plumes: [plume, ...steam],
-      sparks: strong > 0.05 ? { x, y, size: scale * 0.5 * strong } : undefined,
+      sparks: strong > 0.17 ? { x, y, size: scale * 0.5 * strong } : undefined,
     };
   };
 
@@ -237,22 +222,12 @@ export function createIsland(
     const island = land.whole();
     const hour = hourOf(step);
     const light = lights.lightAt(hour);
-    const stand = standAt(hour, small);
-    const part = smooth(LEAVES, COMES, hour);
-    const { back: start, aside: beside } = standAt(24, small);
-    const old = hour < COMES;
-    const place = old
-      ? {
-          back: lerp(start + NEXT.back, standAt(COMES, small).back, part),
-          aside: lerp(beside + NEXT.aside, stand.aside, part),
-        }
-      : stand;
-    const gone = start - place.back + (hour < 12 ? NEXT.back : 0);
-    const reefPlace = old ? { back: start - gone, aside: beside - NEXT.aside * part } : stand;
-    const firePlace =
-      hour > 12 ? { back: stand.back + NEXT.back, aside: stand.aside + NEXT.aside } : place;
-    const horizon = Math.round(height * stand.level);
-    const eye: Eye = { width, height, focal, horizon, ahead: width / 2, up: stand.up };
+    const { age, place, reefAge, reefPlace, bornAge, bornPlace, up, level, gone, way } = momentAt(
+      hour,
+      small,
+    );
+    const horizon = Math.round(height * level);
+    const eye: Eye = { width, height, focal, horizon, ahead: width / 2, up };
     const living = nothingLiving();
     let peak = 0;
     let burning: Fire | undefined;
@@ -269,9 +244,10 @@ export function createIsland(
       land: island,
       ground,
       place,
+      age,
       reefPlace,
       gone,
-      reefAge: old ? hour + 24 : hour,
+      reefAge,
       lights,
       light,
       shadow,
@@ -291,26 +267,26 @@ export function createIsland(
           work(Math.round(lerp(from, to, n / parts)), Math.round(lerp(from, to, (n + 1) / parts))),
       );
     };
-    // The eye passes the old island's neighbour on its way, and toward midnight the next
-    // one's comes up out of the haze.
+    // The new island's neighbour comes up out of the haze before the eye leaves the old one's.
     const besideIt = ({ back, aside }: Place): Place => ({
       back: back + NEIGHBOUR.back,
       aside: aside + NEIGHBOUR.aside,
     });
-    const ahead = smooth(19, 23, hour);
-    const neighbours = [
-      { place: besideIt(place), age: hour, shows: 1 },
-      ...(old ? [{ place: besideIt(reefPlace), age: hour + 24, shows: 1 }] : []),
-      ...(ahead > 0 ? [{ place: besideIt(firePlace), age: hour - 24, shows: ahead }] : []),
-    ];
+    const neighbours = [{ place: besideIt(reefPlace), age: reefAge, shows: 1 }];
+    if (bornPlace !== reefPlace)
+      neighbours.unshift({
+        place: besideIt(bornPlace),
+        age: bornAge,
+        shows: smooth(14, 16.5, hour),
+      });
     const paint = [
       () => {
-        landAt(island, hour, ground, clothes.heat);
+        landAt(island, age, ground, clothes.heat);
         for (let i = 0; i < ground.length; i++) peak = Math.max(peak, ground[i] as number);
       },
       () => shade(ground, light.lamp, clothes.lit, clothes.roof),
-      () => feel(ground, clothes, hour < 9.4),
-      () => detail(island, ground, hour, fine),
+      () => feel(ground, clothes, age < 9.4),
+      () => detail(island, ground, age, fine),
       ...bands(0, width, 8, (from, to) => look(from, to, eye, place, fine, seen)),
       ...bands(0, horizon, 3, (from, to) =>
         paintSky(rgb, from, to, eye, light, blend(kinds.molten, kinds.foam, 0.3 + 0.6 * light.day)),
@@ -334,25 +310,27 @@ export function createIsland(
           broad: ground,
           fine,
           clothes,
-          age: hour,
+          age,
           lights,
           light,
           shadow,
         }),
       ),
       () => {
-        const met = old && hour > 1.2 ? meetings(clothes.heat, ground, CELLS) : [];
-        burning = fireAt(eye, hour, firePlace, peak, met);
+        const met = age > 0.5 && age < 7 ? meetings(clothes.heat, ground, CELLS) : [];
+        const top = place === bornPlace ? Math.max(0, peak) : 0;
+        burning = fireAt(eye, bornAge, bornPlace, top, met, light);
         const fire = burning?.plumes[0]?.fire ?? 0;
         if (fire > 0)
           sea.fire = {
-            x: firePlace.aside + 0.5,
-            y: Math.max(0.12, peak + 0.15),
-            z: firePlace.back,
+            x: bornPlace.aside + 0.5,
+            y: Math.max(0.12, top + 0.15),
+            z: bornPlace.back,
             strong: fire,
           };
       },
       ...bands(horizon, height, 18, (from, to) => paintSea(rgb, from, to, sea, living, seconds)),
+      () => upwell(rgb, eye, seen, bornPlace, bornAge, lights, light),
       ...bands(0, height, 3, (from, to) => {
         const vent = burning?.plumes[0];
         if (vent) glow(rgb, from, to, eye, vent, lights);
@@ -388,7 +366,13 @@ export function createIsland(
       }),
       () => settle(rgb, width, lights, living),
       () => {
-        shown = { living, fire: burning, birds: hour > 6.2, light, far: covered.slice() };
+        shown = {
+          living,
+          fire: burning,
+          birds: Math.round(BIRDS * (way > 0 ? smooth(0.75, 0.35, way) : smooth(5.8, 6.4, age))),
+          light,
+          far: covered.slice(),
+        };
         done = step;
         through = 0;
       },
@@ -437,11 +421,11 @@ export function createIsland(
   const fly = (seconds: number, { day, beam, shed }: Light, far: Uint8Array) => {
     for (const at of flew) words[at] = base[at] as number;
     flew = [];
-    if (day < 0.25 || !shown?.birds) return;
+    if (day < 0.25 || !shown) return;
     const white = [0, 1, 2].map(
       (c) => (kinds.foam[c] as number) * ((beam[c] as number) * 0.85 + (shed[c] as number) * 0.6),
     ) as [number, number, number];
-    for (let n = 0; n < BIRDS; n++) {
+    for (let n = 0; n < shown.birds; n++) {
       const flock = n < BIRDS * 0.6 ? 0 : 1;
       const turn = (seconds / (150 + flock * 47)) * Math.PI * 2 + flock * 2.4 - n * 0.045;
       const x = Math.round(
@@ -548,7 +532,7 @@ export function createIsland(
       if (jobs.length === 0 && step !== done) begin(step, tick);
       jobs.shift()?.();
       // What moves is painted at once over each part of a new picture, so none of it blinks.
-      const part = through < THROUGH ? through : undefined;
+      const part = through < THROUGH && tick % APART === 0 ? through : undefined;
       if (part !== undefined) come(false);
       move(tick, false, part);
       return true;

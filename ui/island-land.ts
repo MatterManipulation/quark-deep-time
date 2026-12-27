@@ -47,9 +47,12 @@ const WIDE = [
   [8.5, 5.4],
   [10, 6.6],
 ] as const;
-/** How far the old island has sunk, as the plate under it cools and sags. */
+/** How far under its height the land lies: before the new island has built up from the deep,
+ * and as the plate under the old one cools and sags. */
 const SUNK = [
-  [0, 0],
+  [-0.5, 0.5],
+  [0, 0.02],
+  [0.05, 0],
   [11, 0],
   [13, 0.12],
   [15, 0.32],
