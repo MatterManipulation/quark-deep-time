@@ -8,7 +8,7 @@
 <h1 align="center">Deep time</h1>
 
 <p align="center">
-  Two animated backgrounds, of the Milky Way and Andromeda, and three themes.<br>
+  Nine animated backgrounds where ages pass in a day, and three themes.<br>
   A quark for <a href="https://mattermanipulation.com">Matter</a>: get it in Matter’s <b>Marketplace</b>.
 </p>
 
@@ -16,15 +16,15 @@
   <img src=".github/readme/galactic-year.png" alt="The Milky Way from above in pixel art: a gold bar at its centre, blue spiral arms dotted with pink nebulae, and the Sun marked on an inner arm">
 </p>
 
-Two moving skies for Matter's background: the Sun's orbit round the Milky Way, and Andromeda merging with it, each over one day. Each comes with a theme to match.
+Nine moving skies for Matter's background, each with ages of the universe run through in one day: a galaxy turns, stars are born and burst, worlds gather from dust, an island rises from the sea and wears away.
 
 ## Choose a sky
 
-Open **Settings → Appearance**. Choose **Galactic year** or **Andromeda** under **Background**, then a theme under **Theme**: **Dust Lane** goes with Galactic year, **Old Light** with Andromeda. Or keep a theme of your own. Both skies use Matter's pixel style and take their colours from the theme you chose.
+Open **Settings → Appearance** and choose one under **Background**. Each uses Matter's pixel style and takes its colours from your theme. Two have a theme made for them: **Dust Lane** goes with Galactic year, **Old Light** with Andromeda.
 
-Each starts from today's sky when Matter starts, and begins again at midnight. A caption in the corner reads as words in the pixel face, such as “In 1 million years”. On a phone it is left out, where the window's head fills the top row.
+Galactic year and Andromeda start from today's sky when Matter starts, begin again at midnight, and count the years in the corner, such as “In 1 million years”. On a phone that caption is left out, where the window's head fills the top row. The other seven follow your computer's clock.
 
-![Settings open on Appearance with Dust Lane as the theme and Galactic year from Deep time as the background, the Milky Way showing through the window](screenshots/3-appearance.png)
+![Settings open on Appearance with Dust Lane as the theme and Galactic year from Deep time as the background, the Milky Way showing through the window](.github/readme/appearance.png)
 
 ## Galactic year
 
@@ -40,7 +40,41 @@ The corner counts the years ahead. Time slows during the encounter.
 
 On an upright phone the sky is turned a quarter, so its long side runs up the screen.
 
-![The Milky Way and Andromeda just after they pass, 4.1 billion years from now: two spirals with gold hearts, joined and trailed by long ribbons of blue stars](screenshots/2-andromeda.png)
+![The Milky Way and Andromeda just after they pass, 4.1 billion years from now: two spirals with gold hearts, joined and trailed by long ribbons of blue stars](screenshots/3-andromeda.png)
+
+## Cosmic web
+
+The first light, then gravity. By mid-morning it has drawn the gas into threads; through the afternoon the threads feed one great cluster, brighter by the hour; and in the evening you are among its galaxies. At midnight the first light glows again.
+
+## Quasar
+
+A galaxy's heart wakes in the morning and lights the gas around it. At eight its jets break out and blow clouds far larger than the galaxy, and young stars catch along their edge. By evening the engine has stopped, and the clouds dim and spread.
+
+## Star nursery
+
+A nebula of glowing gas and dark towers of dust. One more star lights up every hour, and the great ones change the colour of all that is around them.
+
+![Towers of dark dust in a glowing nebula, with new stars shining through the gas](screenshots/4-star-nursery.png)
+
+## New worlds
+
+A dark cloud becomes a star with a disc. Through the working day you hang over that disc while boulders gather into planets, and by evening one of them has clouds and seas.
+
+## Supernova
+
+Until about nine a giant red star fills the sky, boiling. Then it breaks open. Its light runs out through the dust around it, its insides become a glowing web round a blue heart, and in the evening the last curtains drift by. New stars are born at night, and one of those is the next giant.
+
+![The remnant of a star: a web of orange and red threads round a glowing blue heart](screenshots/5-supernova.png)
+
+## Birth of the Moon
+
+In the morning a world strikes the young Earth. A ring of fire winds up round it, and the Moon gathers there through the day while the Earth cools, steams and rains. By evening it has its first ocean.
+
+## Island
+
+A volcano breaks the sea in the small hours. It is green by the morning, wears down into spires through the day, and ends the evening as an atoll, a ring of reef round still water.
+
+![A green island of steep ridges under white clouds](screenshots/7-island.png)
 
 ## Three themes
 
@@ -48,11 +82,11 @@ On an upright phone the sky is turned a quarter, so its long side runs up the sc
 
 **Old Light**, for Andromeda, is named for the light we see from it, which left two and a half million years ago. Its ground is the warm near-black of the dust between its arms, its accent the gold of the old stars in its core.
 
-![Jira's window in Old Light, a rocket team's issues beside a telemetry bug and its comments, with Andromeda glowing through the glass](screenshots/4-old-light.png)
+![Jira's window in Old Light, a rocket team's issues beside a telemetry bug and its comments, with Andromeda glowing through the glass](.github/readme/old-light.png)
 
 **Dark Flow** is named for a claimed drift of galaxy clusters toward something beyond what we can ever see. Its ground is a murky olive-black, its accent an ultraviolet glow.
 
-![Dark Flow with the Galactic year: Jira's window and Settings side by side, and the Milky Way behind them in the theme's colours](screenshots/5-dark-flow.png)
+![Dark Flow with the Galactic year: Jira's window and Settings side by side, and the Milky Way behind them in the theme's colours](.github/readme/dark-flow.png)
 
 ## What the skies are based on
 
@@ -65,3 +99,47 @@ On an upright phone the sky is turned a quarter, so its long side runs up the sc
 - **Chosen.** After the pass you look from outside, as if the Sun were flung out along a tail. Cox and Loeb (2008) give that about one chance in eight. Our own band is brought into view at the pass, on the right, though today it lies well outside so narrow a picture. The galaxies turn about ten times slower than they would, and their hearts and arms are painted on, since test stars have no pull of their own. Triangulum more likely settles into an orbit first; here it falls almost straight in, a little after the merger, and comes apart in three pieces; how its stars are spread among them is a guess. As its shells form its stars come to rest at the end of a swing, and from then on they swing about twenty times slower than they would, or the shells would run outward like ripples. The dwarf is not one we know: some small neighbour is likely to fall in, but which and when is a guess. It circles about five times slower than it would. The dust disc is drawn larger than those in the photographs, and how fast it settles and clears is chosen. All of it is brighter and richer in colour than the eye would see it, as in a long exposure: young stars blue to violet, lit hydrogen pink, old stars gold, dust red-brown. Every colour is your theme's.
 
 Distances, time and framing are compressed where needed to make these changes visible on a screen.
+
+The other seven are worked out from what has been seen or simulated, and say where they go further. Sizes and distances are drawn together, and slow things are sped up.
+
+**Cosmic web.**
+
+- **Real**: gravity gathers it as you watch, [worked out in the quick way cosmologists do](https://arxiv.org/abs/1603.00476), from ripples as strong as [those Planck measured](https://arxiv.org/abs/1807.06209). The first stars and galaxies cleared a fog of hydrogen, which [took about a billion years](https://arxiv.org/abs/2108.03699).
+- **Plausible**: where galaxies light up, which gas is hottest, and the finest threads.
+- **Licence**: the soft focus of what is near, a first light with stronger contrast, a web that runs ahead of the fog, and an end that becomes the next beginning.
+
+**Quasar.**
+
+- **Real**: jets that [dwarf their galaxy](https://science.nasa.gov/asset/hubble/a-multi-wavelength-view-of-radio-galaxy-hercules-a/), gas [still glowing from a quasar that may have switched off](https://en.wikipedia.org/wiki/Hanny%27s_Voorwerp), [sound waves in the hot gas around](https://chandra.harvard.edu/photo/2003/perseus/), and a great galaxy [merging with a dusty spiral](https://www.eso.org/public/news/eso0903/). The clouds come from a simulation of our own, of a magnetised jet.
+- **Plausible**: the clouds' exact shapes, the torn galaxy's stream, and stars born along a cloud's edge.
+- **Licence**: radio waves, X-rays and visible light seen at once, the finest threads, bright fronts shaped by hand, and a jet that stays lit through the afternoon.
+
+**Star nursery.**
+
+- **Real**: starlight boils the gas off pillars that [have stars forming in their tips](https://science.nasa.gov/missions/hubble/embryonic-stars-emerge-from-interstellar-eggs), and young stars stand in [discs with jets at right angles to them](https://www.esa.int/ESA_Multimedia/Images/2025/02/Webb_spies_a_multifaceted_disc).
+- **Plausible**: worlds clearing gaps in the discs, and light echoing through the dust.
+- **Licence**: a star every hour, each great star's own hue, and this arrangement of bay and pillars.
+
+**New worlds.**
+
+- **Real**: a disc [no more than a million years old already has rings and gaps](https://www.eso.org/public/news/eso1436/), a young giant [has a disc of its own, where moons can form](https://www.eso.org/public/news/eso2111/), and a newborn star [clears glowing hollows above and below it](https://esawebb.org/images/weic2219a/).
+- **Plausible**: the spiral waves, drawn as [a planet's wake would run](https://arxiv.org/abs/1202.6139).
+- **Licence**: the worlds' sizes and places, one of them growing from boulder to planet in an afternoon, grains that stream much faster than the gas, and starlight that falls steeply on the cloud below us.
+
+**Supernova.**
+
+- **Real**: [bubbles boil on a giant star's face and plumes of gas leave it](https://www.eso.org/public/news/eso0927/). The flash lights the dust around it piece by piece, a [light echo](https://en.wikipedia.org/wiki/Light_echo). Its insides become [a web of fine threads](https://arxiv.org/abs/2503.00130), and what is left of its core can light [a blue cloud](https://en.wikipedia.org/wiki/Pulsar_wind_nebula), as in the Crab.
+- **Plausible**: which gas shines where, and one remnant that looks in turn like Cassiopeia A, the Crab and the Veil.
+- **Licence**: thousands of years in a day, a star and its remnant drawn to one size, the pulsar's slowed beat, and gas that visibly ripples.
+
+**Birth of the Moon.**
+
+- **Real**: the impact is a simulation of our own, of 16,000 bodies: a world a little heavier than Mars strikes at 45°, much like [those that leave a moon in orbit at once](https://arxiv.org/abs/2210.01814). Afterwards the Earth [glowed through clouds of rock, then steamed, then had an ocean](https://sseh.uchicago.edu/doc/Zahnle2007.pdf).
+- **Plausible**: the wakes in the ring, and the first coasts.
+- **Licence**: time squeezed unevenly, the finest strings and drops of the fire, moonlets placed by hand, a Moon drawn large in the afternoon, and green far too early.
+
+**Island.**
+
+- **Real**: such islands [wear down and sink as they drift from their source, and their reefs become atolls](https://science.nasa.gov/earth/earth-observatory/society-islands-french-polynesia-3215/), as [Darwin](https://darwin-online.org.uk/EditorialIntroductions/Chancellor_CoralReefs.html) worked out. The valleys are cut by simulated rain, and [passes open in the reef where rivers met the sea](https://eaps.mit.edu/news-impact/island-rivers-carve-passageways-through-coral-reefs/).
+- **Plausible**: how fast each stage passes, the rock that stays as spires, and the neighbouring islands.
+- **Licence**: heights and swell steeper than life, a sun and moon drawn large, June's sun with October's stars, and plankton brighter than an eye would see it.

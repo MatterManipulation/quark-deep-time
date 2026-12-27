@@ -1,0 +1,259 @@
+import type { ThemePalette } from "@matter/sdk/window";
+import { pixelArt } from "@matter/ui";
+import { type Moment, momentAt } from "./cosmicweb-day.ts";
+import { eyeOf, type Way } from "./cosmicweb-eye.ts";
+import { clearingsOf, type Fog, fogOf } from "./cosmicweb-fog.ts";
+import { galaxiesOf, lightGalaxies } from "./cosmicweb-galaxies.ts";
+import { glowOf } from "./cosmicweb-glow.ts";
+import { GRID, historyOf, SIZE } from "./cosmicweb-gravity.ts";
+import { halosOf } from "./cosmicweb-halos.ts";
+import { inksOf, tonesOf } from "./cosmicweb-inks.ts";
+import { type Bright, lifeOf } from "./cosmicweb-life.ts";
+import { emptyMatter, fineOf, lightMatter, matterAt } from "./cosmicweb-matter.ts";
+import { lightClose, lightNeighbours, platesOf } from "./cosmicweb-near.ts";
+import { ripplesOf } from "./cosmicweb-ripples.ts";
+import { firstLightOf, type Sky } from "./cosmicweb-sky.ts";
+import { wavesOf } from "./cosmicweb-waves.ts";
+import type { Scene } from "./SceneStage.tsx";
+import { keep, type Steps } from "./steps.ts";
+
+/** The universe, chosen among many for one great cluster on one mighty thread. */
+const SEED = 3;
+/** Where that cluster stands. */
+const CLUSTER: Way = [48.5, 26.6, 41.5];
+
+/** The universe is the same in every theme and at every size, so it is made once, each part
+ * when an hour first needs it. */
+const universe = (() => {
+  const ripples = keep(() => ripplesOf(wavesOf(GRID), GRID, SIZE, SEED));
+  const history = historyOf(ripples);
+  const parts = {
+    galaxies: keep(function* () {
+      return yield* galaxiesOf((yield* ripples.steps()).dense, SEED);
+    }),
+    clears: keep(function* () {
+      return yield* clearingsOf((yield* ripples.steps()).dense);
+    }),
+    fine: keep(() => fineOf(SEED + 1)),
+    sky: keep(firstLightOf),
+  };
+  return {
+    ...parts,
+    history,
+    plates: platesOf(),
+    /** All that no hour has needed yet, but the clock may leap to. */
+    rest: keep(function* () {
+      yield* history.until(Number.POSITIVE_INFINITY);
+      for (const part of Object.values(parts)) yield* part.steps();
+    }),
+  };
+})();
+
+/** A new picture is painted every so many ticks, 32 seconds, or once it is gathered. */
+const ROUND = 256;
+/** How many milliseconds of gathering go into a tick, and into a step of the first picture. */
+const WORKS = { tick: 3, first: 8 } as const;
+/** The clock has jumped when so many ticks are missing, or the picture is so many hours old. */
+const LEAP = { hours: 0.06, ticks: 80 } as const;
+/** How many hours lie between two, the shorter way round the clock. */
+const apart = (a: number, b: number) => Math.abs(((a - b + 36) % 24) - 12);
+/** How wide a tile of the dither is, in pixels. */
+const TILE = 8;
+/** How many of a tile's pixels are painted in a step of the first picture. */
+const PAINTS = 8;
+/** The faintest light that shows, how many times that of the middling pixel it is at least,
+ * and how many doublings of it lie up to the brightest. */
+const [DARK, EMPTY, SPAN] = [8, 0.4, 8] as const;
+/** Eases the brightest off, so that only a few points are nearly white. */
+const shoulder = (much: number) =>
+  much < 0.66 ? much : 0.66 + 0.34 * (1 - Math.exp((0.66 - much) / 0.5));
+
+/** The cosmic web from within, one day the whole life of the universe: its first light at
+ * midnight, the first stars before the morning, the web drawing itself together through the
+ * day, today in the evening and the far future late at night. Matter and galaxies move as
+ * gravity moved them in a simulation made on the spot (`cosmicweb-gravity.ts`). */
+export function createCosmicWeb(
+  palette: ThemePalette,
+  width: number,
+  height: number,
+  small: boolean,
+  hourAt: (tick: number) => number,
+): Scene {
+  const size = width * height;
+  const data = new Uint8ClampedArray(size * 4);
+  const words = new Uint32Array(data.buffer);
+  const ink = inksOf(palette, small);
+  const gas = glowOf(width, height);
+  const stars = glowOf(width, height);
+  const matter = emptyMatter();
+  const fogs = keep(function* () {
+    return fogOf(width, height, yield* universe.clears.steps());
+  });
+  /** The tones of the picture that is seen, and of the next. */
+  let shown = tonesOf(size);
+  let coming = tonesOf(size);
+  const order = Array.from({ length: TILE * TILE }, (_, k): [x: number, y: number] => [
+    k % TILE,
+    Math.floor(k / TILE),
+  ]).sort((a, b) => pixelArt.threshold(...a) - pixelArt.threshold(...b));
+
+  /** Turns the light gathered for a moment into the tones of the next picture. */
+  function* develop(now: Moment, sky?: Sky, fog?: Fog): Steps<void> {
+    const [l, w, sl, sw] = [gas.light, gas.warm, stars.light, stars.warm];
+    // Half of any picture is empty space, and stays dark.
+    const some = Float32Array.from(
+      { length: Math.floor(size / 61) },
+      (_, k) => l[k * 61] as number,
+    );
+    some.sort();
+    const empty = EMPTY + (1 - EMPTY) * now.young;
+    const dark = Math.max(DARK, (some[some.length >> 1] as number) * empty);
+    const steep = ((1 + 1.7 * now.young) * now.lifted) / SPAN;
+    for (let i = 0; i < size; i++) {
+      const lit = l[i] as number;
+      let heat = (w[i] as number) / (lit + 1e-6);
+      let much = Math.max(0, shoulder(Math.log2(lit / dark + 1e-6) * steep)) * now.gathers;
+      /** Lays another light over it, so bright and so hot. */
+      const over = (own: number, hot: number) => {
+        heat = (much * heat + own * hot) / (much + own + 1e-6);
+        much = 1 - (1 - much) * (1 - own);
+      };
+      if (fog) {
+        over(Math.min(1, fog.warm[i] as number) * now.fogs, 0.5);
+        over(Math.min(1, fog.cool[i] as number) * now.fogs * (1 - 0.8 * now.cleared), 0.04);
+      }
+      if (sky) {
+        const own = sky(i % width, Math.floor(i / width));
+        // Its cold spots go toward violet, its warm ones toward gold.
+        over(Math.max(0, now.glows * (0.235 + 0.066 * own)), 0.47 + 0.11 * Math.min(0.3, own));
+      }
+      const starry = (sl[i] as number) * now.shines;
+      coming.gas[i] = much * 255;
+      coming.heat[i] = heat * 255;
+      coming.stars[i] = (1 - Math.exp(-starry)) * 255;
+      coming.age[i] = ((sw[i] as number) / ((sl[i] as number) + 1e-6)) * 255;
+      if (i % 8192 === 0) yield;
+    }
+  }
+  let bright: Bright[] = [];
+  /** Gathers all that shines at an hour, roughly while the clock leaps. */
+  function* gather(hour: number, rough: boolean): Steps<void> {
+    bright = [];
+    const now = momentAt(hour);
+    const from = CLUSTER.map((c, k) => c + (now.from[k] as number)) as unknown as Way;
+    const to = CLUSTER.map((c, k) => c + (now.to[k] as number)) as unknown as Way;
+    const eye = eyeOf(from, to, now.roll, width, height, now.zoom);
+    gas.clear();
+    stars.clear();
+    const fog = now.fogs > 0 ? yield* fogs.steps() : undefined;
+    if (fog) yield* fog.march(eye, now.cleared, rough);
+    if (now.shines > 0) {
+      const { history, plates } = universe;
+      yield* matterAt(yield* history.until(now.grown), now.grown, matter);
+      const halos = yield* halosOf(matter.at);
+      yield* lightMatter(matter, halos, yield* universe.fine.steps(), now.grown, eye, rough, gas);
+      yield* gas.gather();
+      const close = yield* lightGalaxies(
+        yield* universe.galaxies.steps(),
+        matter,
+        halos,
+        now.grown,
+        eye,
+        rough,
+        (x, y, depth) => (fog ? fog.through(x, y, depth) ** (0.6 * now.fogs) : 1),
+        stars,
+        bright,
+      );
+      yield* stars.gather();
+      yield* lightClose(plates, close, stars, width);
+      yield* lightNeighbours(plates, now.from, now.roll, eye, stars, width, height);
+    }
+    const sky = now.glows > 0 ? yield* universe.sky.steps() : undefined;
+    yield* develop(now, sky?.(width, height, now.turned), fog);
+  }
+  const paint = (from: number, to: number) => {
+    for (const [left, top] of order.slice(from, to))
+      for (let y = top; y < height; y += TILE)
+        for (let x = left; x < width; x += TILE) {
+          const i = y * width + x;
+          words[i] = ink(shown, i, x, y);
+        }
+  };
+  const life = lifeOf(width, height, (x, y, more, old) => {
+    const i = y * width + x;
+    words[i] = ink(shown, i, x, y, more, old);
+  });
+  const show = () => {
+    [shown, coming] = [coming, shown];
+    life.renew(bright);
+  };
+
+  /** The hour the picture that is seen is of, and the last tick it was asked for. */
+  let seen: number | undefined;
+  let last = 0;
+  /** The next picture on its way. */
+  let next: { steps: Steps<void>; hour: number; ready: boolean } | undefined;
+  /** When the picture that is seen was put up, and how much of it is painted. */
+  let begun = 0;
+  let painted = 0;
+  /** Takes steps for so many milliseconds, and says whether that was the last of them. */
+  const go = (steps: Steps<unknown>, most: number) => {
+    const until = performance.now() + most;
+    while (performance.now() < until) if (steps.next().done) return true;
+    return false;
+  };
+  /** Goes on with the next picture for so many milliseconds, and says whether it is done. */
+  const work = (hour: number, most: number, rough = false): boolean => {
+    next ??= { steps: gather(hour, rough), hour, ready: false };
+    next.ready ||= go(next.steps, most);
+    return next.ready;
+  };
+  /** What no hour has needed yet is made while there is nothing else to do. */
+  const rest = universe.rest.steps();
+  /** Puts the next picture up, with so much of it painted. */
+  const turn = (tick: number, whole: boolean) => {
+    seen = next?.hour;
+    next = undefined;
+    show();
+    begun = tick;
+    painted = whole ? order.length : 0;
+    if (whole) paint(0, order.length);
+  };
+  return {
+    pixels: { width, height, data },
+    prepare(tick) {
+      if (seen === undefined) {
+        if (work(hourAt(tick), WORKS.first)) {
+          turn(tick, false);
+          last = tick;
+        }
+        return true;
+      }
+      if (painted === order.length) return false;
+      paint(painted, painted + PAINTS);
+      painted += PAINTS;
+      return true;
+    },
+    draw(tick, still = false) {
+      const hour = hourAt(tick);
+      const leapt = !still && Math.abs(tick - last) > LEAP.ticks;
+      last = tick;
+      if (seen === undefined || leapt || apart(hour, seen) > LEAP.hours) {
+        if (next && apart(next.hour, hour) > LEAP.hours) next = undefined;
+        const rough = seen !== undefined && !still;
+        while (!work(hour, Number.POSITIVE_INFINITY, rough));
+        turn(tick, true);
+        // A rough picture gives way to a fine one as soon as that is ready.
+        if (rough) begun = tick - ROUND;
+        return true;
+      }
+      if (still) return false;
+      const melts = painted < order.length;
+      if (melts) paint(painted, ++painted);
+      if (!work(hour, WORKS.tick)) return life.stir(tick) || melts;
+      if (tick - begun >= ROUND) turn(tick, false);
+      else go(rest, WORKS.tick);
+      return life.stir(tick) || melts;
+    },
+  };
+}

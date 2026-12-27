@@ -2,6 +2,8 @@ import type { ThemePalette } from "@matter/sdk/window";
 import { pixelArt } from "@matter/ui";
 
 const { rgb, tinter } = pixelArt;
+type Rgb = pixelArt.Rgb;
+const lerp = (from: number, to: number, by: number) => from + (to - from) * by;
 
 /** The glass Matter starts with: half the window's colour over the art, which
  * a phone doesn't blur. */
@@ -21,6 +23,15 @@ const luminance = (color: readonly [number, number, number]) => {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 };
 
+/** What shows of the art through the glass, in a window's colour. */
+const throughGlass = (pane: Rgb, art: Rgb) => {
+  const grey = 0.213 * art[0] + 0.715 * art[1] + 0.072 * art[2];
+  return art.map((value, channel) => {
+    const strong = Math.min(255, Math.max(0, grey + GLASS.saturation * (value - grey)));
+    return (pane[channel] as number) * GLASS.density + strong * (1 - GLASS.density);
+  }) as unknown as Rgb;
+};
+
 /** How much of its light a part of the art keeps on a small stage, where a
  * window's words lie over all of it: as much of each of its inks, a colour and
  * its share, as lets the theme's text read through the glass over it. `fills`
@@ -36,16 +47,32 @@ export function quietLight(
   const reads = (light: number) =>
     inks.every(([color, share]) => {
       const art = tint(color, share * light * fills);
-      const grey = 0.213 * art[0] + 0.715 * art[1] + 0.072 * art[2];
-      const seen = art.map((value, channel) => {
-        const strong = Math.min(255, Math.max(0, grey + GLASS.saturation * (value - grey)));
-        return (pane[channel] as number) * GLASS.density + strong * (1 - GLASS.density);
-      }) as [number, number, number];
-      const behind = luminance(seen);
+      const behind = luminance(throughGlass(pane, art));
       const [over, under] = [Math.max(words, behind), Math.min(words, behind)];
       return (over + 0.05) / (under + 0.05) >= READS;
     });
   let light = 1;
   while (light > LEAST && !reads(light)) light -= STEP;
   return light;
+}
+
+/** How a small stage shows a pixel: as it is where the theme's text reads through the
+ * glass over it, else as much of it, over the window's colour, as lets the text read. */
+export function quietPixel(palette: ThemePalette): (r: number, g: number, b: number) => Rgb {
+  const pane = rgb(palette.background);
+  const words = luminance(rgb(palette.foreground));
+  const reads = (art: Rgb) => {
+    const behind = luminance(throughGlass(pane, art));
+    const [over, under] = [Math.max(words, behind), Math.min(words, behind)];
+    return (over + 0.05) / (under + 0.05) >= READS;
+  };
+  return (r, g, b) => {
+    const art: Rgb = [r, g, b];
+    if (reads(art)) return art;
+    const kept = (share: number) =>
+      art.map((value, k) => Math.round(lerp(pane[k] as number, value, share))) as unknown as Rgb;
+    let share = 1 - STEP;
+    while (share > LEAST && !reads(kept(share))) share -= STEP;
+    return kept(share);
+  };
 }

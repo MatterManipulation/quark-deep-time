@@ -1,6 +1,6 @@
 # Deep time
 
-A quark for Matter with no backend: two animated backgrounds, drawn by `ui/`, and three themes in `themes/`. `quark.json` names them and holds their guides; the README says what each picture is based on.
+A quark for Matter with no backend: nine animated backgrounds, drawn by `ui/`, and three themes in `themes/`. `quark.json` names them and holds their guides; the README says what each picture is based on.
 
 ## Working here
 
@@ -11,12 +11,16 @@ A quark for Matter with no backend: two animated backgrounds, drawn by `ui/`, an
 - Where Matter's page is compact (`compact`, `BackgroundProps`), its one row holds the window's head: each art leaves its caption out (`test/compact.test.ts`).
 - Andromeda, in `ui/andromeda-*.ts`: `model` is the story by the clock; `tide` works out where the stars go, `shells` where Triangulum's go once it has come apart, and `stream` the last dwarf's; `view` is the camera; `disc` and `sky` paint what lies still, once; `frame` puts a moment together with the painters in `paint` (the disc whole, our own band, ink), `torn` (the dust and clumps of the torn discs), `glow` (loose stars as light) and `late` (the new galaxy's dust); `light` turns light into a theme's inks; `art` works the next picture out over 16 s and brings it up a scatter of pixels at a time.
 - `ui/stage.ts` says how a picture lies on a small stage (a side under 600 CSS pixels), by the stage's shape alone: its middle, its scale and, upright, Andromeda's quarter turn. `test/phone.test.ts` holds it, and `test/readable.test.ts` the words over both pictures there. `test/handover.test.ts` holds that Triangulum and the last stream are as bright on every stage, and that Triangulum turns into its shells with no gap.
+- The other seven are scenes. Each is a `MakeScene` (`ui/SceneStage.tsx`): given a theme, a size and the hour, it paints one picture into `pixels` and says when it changed. `prepare` does a little of a slow first picture at a time (`ui/steps.ts`). `SceneStage` shows it, and on a small stage through `ui/quiet-scene.ts`, which holds each pixel to what words read over.
+- After any jump of the clock the next picture is whole and right for its hour. Everything that evolves follows the hour; the tick only fills in the small life between. Ticks are 8 a second and beyond 32 bits: no `tick | 0`.
+- Something always stirs, unevenly and softly: a glint, a slow drift, now and then a small event. A background that holds still looks like a photograph; one that beats in step pulls people from their work.
+- Each scene is `ui/<name>-art.ts` with the files that share its name: `cosmicweb`, `quasar`, `nursery`, `newworlds`, `supernova`, `moonbirth`, `island`. They share `scene-noise.ts`, `spectrum.ts` (a ramp of hues that never goes muddy), `fire-hues.ts` and `quiet.ts` (how much light a part keeps on a small stage). `test/scenes.test.ts` holds that each fills a phone all day and that words read over it.
 
 ## How we work
 
 The standards are `node_modules/@matter/sdk/.kit/docs/building-quarks.md`; the contract is `quark-contract.md` beside it, and `matter_quark_guide` is the guide Matter's agent reads. Read the standards before changing code, tests, UI or text, and their Reviewing section before reviewing.
 
-- `main` is what people install, and pushing it publishes. Work on a branch.
+- People install the commit Matter's marketplace pins, never `main` itself. Work on a branch.
 - A change in behaviour gets another agent's review before it merges. Fix what a person or an agent would plausibly hit, or what crosses a security boundary; the rest is one line in your report.
 - Before "done", look at every surface you touched in a dev Matter, in every state, dark and light, narrow and wide. What a tool call leaves in a conversation is a surface: have an agent use the tools and read its whole reply.
 - Agents and people do the same things. Every act on the work has its tool, one act per tool, and a tool's answer names what acts on it next. No tool for what only arranges the person's view. Only approvals stay the person's.
@@ -30,4 +34,4 @@ The standards are `node_modules/@matter/sdk/.kit/docs/building-quarks.md`; the c
 
 ### Publishing
 
-Matter's own marketplace (`MatterManipulation/quarks`) lists this repository. People install from `main`; `README.md` and any `screenshots/` make its page. Matter offers an update whenever `main` changes, whatever `version` says: raise the version in the push that publishes.
+Matter's own marketplace (`MatterManipulation/quarks`) pins this repository to one commit. `README.md` and `screenshots/` (at most 8) make its page. To publish: raise the version, merge to `main`, then move the pin there (its README, Moving a pin). Matter offers people the update once the pin moves.

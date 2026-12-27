@@ -1,9 +1,9 @@
 {
   "id": "deep-time",
   "title": "Deep time",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "kit": "2026.11.30.14",
-  "description": "Two animated backgrounds, of the Milky Way and Andromeda, and three themes.",
+  "description": "Nine animated backgrounds where ages pass in a day, and three themes.",
   "backgrounds": [
     {
       "name": "galactic-year",
@@ -12,6 +12,34 @@
     {
       "name": "andromeda",
       "title": "Andromeda"
+    },
+    {
+      "name": "cosmic-web",
+      "title": "Cosmic web"
+    },
+    {
+      "name": "quasar",
+      "title": "Quasar"
+    },
+    {
+      "name": "star-nursery",
+      "title": "Star nursery"
+    },
+    {
+      "name": "new-worlds",
+      "title": "New worlds"
+    },
+    {
+      "name": "supernova",
+      "title": "Supernova"
+    },
+    {
+      "name": "birth-of-the-moon",
+      "title": "Birth of the Moon"
+    },
+    {
+      "name": "island",
+      "title": "Island"
     }
   ],
   "guides": [
