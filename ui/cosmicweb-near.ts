@@ -2,6 +2,8 @@ import { HOME } from "./cosmicweb-day.ts";
 import { dot, type Eye, eyeOf, type Way } from "./cosmicweb-eye.ts";
 import type { Close } from "./cosmicweb-galaxies.ts";
 import type { Glow } from "./cosmicweb-glow.ts";
+import { starTone, type Tones } from "./cosmicweb-inks.ts";
+import type { Turning } from "./cosmicweb-life.ts";
 import { layered, noise, smooth } from "./scene-noise.ts";
 import { type Kept, keep, type Steps } from "./steps.ts";
 
@@ -135,62 +137,137 @@ export interface Pose {
   tilt: number;
 }
 
-/** Draws a galaxy `radius` pixels in size about (`x`, `y`) among the stars of a picture
- * `width` across. */
-function drawGalaxy(
-  { side, young, old, disc }: Plate,
-  { roll, tilt }: Pose,
-  x: number,
-  y: number,
-  radius: number,
-  { light, warm }: Glow,
+/** A galaxy on its place in a picture: its plate, how it lies, and where, in pixels. */
+interface Placed {
+  plate: Plate;
+  pose: Pose;
+  x: number;
+  y: number;
+  radius: number;
+}
+/** How flat a disc looks that lies so. */
+const flatness = (disc: boolean, tilt: number) => (disc ? Math.max(0.12, Math.cos(tilt)) : 1);
+/** Light of a plate at a place on it, -1 to 1 both ways. */
+function lightAt(of: Float32Array, side: number, along: number, over: number): number {
+  const px = (along + 1) * 0.5 * side - 0.5;
+  const py = (over + 1) * 0.5 * side - 0.5;
+  if (!(px >= 0 && py >= 0 && px < side - 1 && py < side - 1)) return 0;
+  const x0 = Math.floor(px);
+  const y0 = Math.floor(py);
+  const [u, v] = [px - x0, py - y0];
+  const at = y0 * side + x0;
+  return (
+    ((of[at] as number) * (1 - u) + (of[at + 1] as number) * u) * (1 - v) +
+    ((of[at + side] as number) * (1 - u) + (of[at + side + 1] as number) * u) * v
+  );
+}
+/** Calls `take` with each pixel a galaxy may light and the place on its plate that lies
+ * there, and how brightly its round heart shines. */
+function each(
+  { plate: { disc }, pose: { roll, tilt }, x, y, radius }: Placed,
   width: number,
-  much = 1,
+  height: number,
+  take: (i: number, along: number, over: number, heart: number) => void,
 ) {
-  const height = light.length / width;
-  const flat = disc ? Math.max(0.12, Math.cos(tilt)) : 1;
+  const flat = flatness(disc, tilt);
   const [cos, sin] = [Math.cos(roll), Math.sin(roll)];
   const from = Math.max(0, Math.floor(y - radius));
   const to = Math.min(height - 1, Math.ceil(y + radius));
   const left = Math.max(0, Math.floor(x - radius));
   const right = Math.min(width - 1, Math.ceil(x + radius));
-  // A tilted disc is seen through more of itself.
-  const deep = 1 / Math.sqrt(flat);
   for (let j = from; j <= to; j++)
     for (let i = left; i <= right; i++) {
       const dx = (i + 0.5 - x) / radius;
       const dy = (j + 0.5 - y) / radius;
       const along = dx * cos + dy * sin;
       const over = dy * cos - dx * sin;
-      const px = (along + 1) * 0.5 * side - 0.5;
-      const py = (over / flat + 1) * 0.5 * side - 0.5;
-      let fresh = 0;
-      let aged = 0;
-      if (px >= 0 && py >= 0 && px < side - 1 && py < side - 1) {
-        const x0 = Math.floor(px);
-        const y0 = Math.floor(py);
-        const [u, v] = [px - x0, py - y0];
-        const at = y0 * side + x0;
-        const mixed = (of: Float32Array) =>
-          ((of[at] as number) * (1 - u) + (of[at + 1] as number) * u) * (1 - v) +
-          ((of[at + side] as number) * (1 - u) + (of[at + side + 1] as number) * u) * v;
-        fresh = mixed(young) * deep;
-        aged = mixed(old) * deep;
-      }
       // Its heart is a ball, so it stays round, dimmed where the near half's dust crosses it.
-      if (disc) {
-        const ball = Math.hypot(along, over / Math.max(flat, 0.7));
-        aged +=
-          1.25 * Math.exp(-ball / 0.055) * (over > 0 ? 1 - 0.45 * tilt * smooth(0, 0.05, over) : 1);
-      }
-      fresh *= much;
-      aged *= much;
-      const all = fresh + aged;
-      if (all < 0.004) continue;
-      const o = j * width + i;
-      light[o] = (light[o] as number) + all;
-      warm[o] = (warm[o] as number) + aged;
+      const heart = disc
+        ? 1.25 *
+          Math.exp(-Math.hypot(along, over / Math.max(flat, 0.7)) / 0.055) *
+          (over > 0 ? 1 - 0.45 * tilt * smooth(0, 0.05, over) : 1)
+        : 0;
+      take(j * width + i, along, over / flat, heart);
     }
+}
+
+/** Draws a galaxy among the stars of a picture `width` across. */
+function drawGalaxy(placed: Placed, { light, warm }: Glow, width: number, much = 1) {
+  const { side, young, old, disc } = placed.plate;
+  // A tilted disc is seen through more of itself.
+  const deep = 1 / Math.sqrt(flatness(disc, placed.pose.tilt));
+  each(placed, width, light.length / width, (i, along, over, heart) => {
+    const aged = (lightAt(old, side, along, over) * deep + heart) * much;
+    const all = lightAt(young, side, along, over) * deep * much + aged;
+    if (all < FAINTEST) return;
+    light[i] = (light[i] as number) + all;
+    warm[i] = (warm[i] as number) + aged;
+  });
+}
+/** Less light than this isn't drawn. */
+const FAINTEST = 0.004;
+
+/** Lets a disc that was not drawn yet turn over what is, once in `takes` ticks, its arms
+ * trailing. `tones` are those of the picture, and `shines` how much of their light stars
+ * give in it. */
+function turningOf(
+  placed: Placed,
+  takes: number,
+  { light, warm }: Glow,
+  width: number,
+  shines: number,
+  tones: Tones,
+): Turning {
+  const { side, young, old, disc } = placed.plate;
+  const deep = 1 / Math.sqrt(flatness(disc, placed.pose.tilt));
+  // The pixels it may light by which quarter of them they are, each with its place on the
+  // plate, the heart's light and all that lies behind.
+  const quarters = [0, 1, 2, 3].map(() => ({ at: [] as number[], parts: [] as number[] }));
+  each(placed, width, light.length / width, (i, along, over, heart) => {
+    if (along * along + over * over >= 1 && heart < FAINTEST) return;
+    const quarter = quarters[((i % width) & 1) + (Math.floor(i / width) & 1) * 2];
+    quarter?.at.push(i);
+    quarter?.parts.push(along, over, heart, light[i] as number, warm[i] as number);
+  });
+  const kept = quarters.map(({ at, parts }) => ({
+    at: Uint32Array.from(at),
+    parts: Float32Array.from(parts),
+  }));
+  /** Which quarters were painted since it was settled. */
+  let painted = 0;
+  const go = (quarter: number, tick: number, dab?: (i: number) => void) => {
+    const { at, parts } = kept[quarter] as (typeof kept)[number];
+    const angle = ((tick % takes) / takes) * TURN;
+    const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
+    const anew = (painted & (1 << quarter)) === 0;
+    for (let k = 0, p = 0; k < at.length; k++, p += 5) {
+      const i = at[k] as number;
+      const [x, y] = [parts[p] as number, parts[p + 1] as number];
+      const along = x * cos + y * sin;
+      const over = y * cos - x * sin;
+      const aged = lightAt(old, side, along, over) * deep + (parts[p + 2] as number);
+      const all = lightAt(young, side, along, over) * deep + aged;
+      const own = all < FAINTEST ? 0 : 1;
+      const lit = (parts[p + 3] as number) + all * own;
+      const tone = Math.round(starTone(lit * shines));
+      const age = Math.round((((parts[p + 4] as number) + aged * own) / (lit + 1e-6)) * 255);
+      if (!anew && tones.stars[i] === tone && Math.abs((tones.age[i] as number) - age) < 4)
+        continue;
+      tones.stars[i] = tone;
+      tones.age[i] = age;
+      dab?.(i);
+    }
+  };
+  return {
+    settle(tick) {
+      for (let quarter = 0; quarter < 4; quarter++) go(quarter, tick);
+      painted = 0;
+    },
+    turn(tick, dab) {
+      go(tick & 3, tick, dab);
+      painted |= 1 << (tick & 3);
+    },
+  };
 }
 
 /** A galaxy of the small group the day comes to rest among: where it stands from there, to
@@ -199,15 +276,17 @@ interface Neighbour extends Pose {
   shape: Shape;
   at: readonly [number, number, number];
   radius: number;
+  /** In how many ticks it turns round, if it is a disc. */
+  takes?: number;
 }
 /** A group like our own, as far apart and as large as ours are: two great spirals, a lesser
  * one, and small ones about them. */
 const NEIGHBOURS: readonly Neighbour[] = [
-  { shape: "grand", at: [0.05, -0.034, 0.142], radius: 0.026, roll: -0.5, tilt: 0.95 },
+  { shape: "grand", at: [0.05, -0.034, 0.142], radius: 0.026, roll: -0.5, tilt: 0.95, takes: 5600 },
   { shape: "torn", at: [0.018, -0.052, 0.15], radius: 0.0052, roll: 0.7, tilt: 0 },
   { shape: "torn", at: [0.03, -0.066, 0.17], radius: 0.0032, roll: 2.1, tilt: 0 },
-  { shape: "barred", at: [-0.112, 0.06, 0.28], radius: 0.032, roll: 0.62, tilt: 1.22 },
-  { shape: "ragged", at: [-0.082, 0.128, 0.37], radius: 0.0125, roll: 1.3, tilt: 0.7 },
+  { shape: "barred", at: [-0.112, 0.06, 0.28], radius: 0.032, roll: 0.62, tilt: 1.22, takes: 4300 },
+  { shape: "ragged", at: [-0.082, 0.128, 0.37], radius: 0.0125, roll: 1.3, tilt: 0.7, takes: 2300 },
   { shape: "round", at: [-0.128, 0.047, 0.335], radius: 0.0042, roll: 0.3, tilt: 0 },
   { shape: "round", at: [-0.178, 0.086, 0.35], radius: 0.0026, roll: 1.1, tilt: 0 },
   { shape: "edge", at: [0.36, 0.12, 0.78], radius: 0.022, roll: -0.9, tilt: 0 },
@@ -215,8 +294,11 @@ const NEIGHBOURS: readonly Neighbour[] = [
   { shape: "torn", at: [0.012, 0.024, 0.42], radius: 0.0028, roll: 0.2, tilt: 0 },
 ];
 
+/** Discs smaller than this, in pixels, are not seen to turn. */
+const TURNS = 9;
+
 /** Lights the group among the stars an eye sees from `from`, a place from the great
- * cluster, on a stage of `width` × `height`. */
+ * cluster, on a stage of `width` × `height`, and lets its discs turn. */
 export function* lightNeighbours(
   plates: Plates,
   from: Way,
@@ -225,11 +307,14 @@ export function* lightNeighbours(
   stars: Glow,
   width: number,
   height: number,
-): Steps<void> {
+  shines: number,
+  tones: Tones,
+): Steps<Turning[]> {
+  const discs: { placed: Placed; takes: number }[] = [];
   const rest = eyeOf(HOME, [0, 0, 0], 0, width, height, 1);
   // On an upright stage they stand closer together.
   const apart = Math.min(1, (width / height) * 1.2);
-  for (const { shape, at, radius, roll, tilt } of NEIGHBOURS) {
+  for (const { shape, at, radius, roll, tilt, takes } of NEIGHBOURS) {
     const [across, up, ahead] = [at[0] * apart, at[1], at[2]];
     const off = HOME.map(
       (home, k) =>
@@ -245,9 +330,18 @@ export function* lightNeighbours(
     const x = width / 2 + dot(off, eye.right) * scale;
     const y = height / 2 - dot(off, eye.up) * scale;
     const plate = yield* fitting(plates, shape, radius * scale);
-    drawGalaxy(plate, { roll: roll + leans, tilt }, x, y, radius * scale, stars, width);
+    const placed = { plate, pose: { roll: roll + leans, tilt }, x, y, radius: radius * scale };
+    if (takes && placed.radius > TURNS) discs.push({ placed, takes });
+    else drawGalaxy(placed, stars, width);
     yield;
   }
+  const turning: Turning[] = [];
+  for (const { placed, takes } of discs) {
+    turning.push(turningOf(placed, takes, stars, width, shines, tones));
+    yield;
+  }
+  for (const { placed } of discs) drawGalaxy(placed, stars, width);
+  return turning;
 }
 
 /** Lights the galaxies of a thread that passes close by. */
@@ -264,7 +358,7 @@ export function* lightClose(
       const pose = { roll: turn, tilt: 0.3 + ((which * 0.618) % 1) };
       const wide = radius * (shape === "round" ? 1.5 : 1);
       const plate = yield* fitting(plates, shape, wide);
-      drawGalaxy(plate, pose, x, y, wide, stars, width, much);
+      drawGalaxy({ plate, pose, x, y, radius: wide }, stars, width, much);
     }
     if (k % 16 === 0) yield;
   }

@@ -117,7 +117,7 @@ The other seven are worked out from what has been seen or simulated, and say whe
 **Star nursery.**
 
 - **Real**: starlight boils the gas off pillars that [have stars forming in their tips](https://science.nasa.gov/missions/hubble/embryonic-stars-emerge-from-interstellar-eggs), and young stars stand in [discs with jets at right angles to them](https://www.esa.int/ESA_Multimedia/Images/2025/02/Webb_spies_a_multifaceted_disc).
-- **Plausible**: worlds clearing gaps in the discs, and light echoing through the dust.
+- **Plausible**: worlds clearing gaps in the discs, and a young star that flares and lights the dust around it.
 - **Licence**: a star every hour, each great star's own hue, and this arrangement of bay and pillars.
 
 **New worlds.**

@@ -2,7 +2,9 @@ import type { ThemePalette } from "@matter/sdk/window";
 import { pixelArt } from "@matter/ui";
 import { quietLight } from "./quiet.ts";
 
-const { mix, pack, rgb, threshold } = pixelArt;
+const { mix, rgb, threshold } = pixelArt;
+/** `pixelArt.pack` without a list made for every pixel. */
+const word = (r: number, g: number, b: number) => ((255 << 24) | (b << 16) | (g << 8) | r) >>> 0;
 /** How finely brightness is told apart, how hot gas is, and how old stars are. */
 const [TONES, HEATS, AGES] = [48, 20, 8] as const;
 
@@ -61,6 +63,19 @@ export const tonesOf = (size: number): Tones => ({
   stars: new Uint8ClampedArray(size),
   age: new Uint8ClampedArray(size),
 });
+
+/** The tone of so much starlight. */
+export const starTone = (light: number) => (1 - Math.exp(-light)) * 255;
+
+/** Light that is laid over a picture for a while, in steps of their own. */
+export interface Lifts {
+  /** How much brighter its gas is, `GASES` steps to as bright again. */
+  gas: Uint8Array;
+  /** What starlight is added, `SHINES` steps to all there can be, and how old it is, 0 to 255. */
+  stars: Uint8Array;
+  age: Uint8Array;
+}
+export const [GASES, SHINES] = [16, 32] as const;
 
 /** How light becomes ink. Cold gas shines in the theme's cold colours, warm gas in its
  * embers and the hottest in rose and violet, and all of it turns gold and then nearly
@@ -154,23 +169,31 @@ export function inksOf(palette: ThemePalette, small: boolean) {
     for (let k = 0; k <= TONES; k++)
       stars.set(calmed(at(stops, k / TONES), k / TONES), (h * (TONES + 1) + k) * 3);
   }
-  /** The ink of a pixel, with so much starlight added of such an age. */
-  return (tones: Tones, i: number, x: number, y: number, more = 0, aged = 0): number => {
+  /** The ink of a pixel, with what is laid over it. */
+  return (tones: Tones, lifts: Lifts, i: number, x: number, y: number): number => {
     const dither = threshold(x, y);
+    const base = (tones.gas[i] as number) / 255;
+    // Bright gas nears white as it glows up, and dark gas stays dark.
+    const lift = ((lifts.gas[i] as number) / GASES) * Math.min(1, base * 3.2);
+    const lit = lift > 0 ? (base * (1 + lift)) / (1 + base * lift) : base;
     const g =
       (Math.floor(((tones.heat[i] as number) / 255) * HEATS + dither) * (TONES + 1) +
-        Math.floor(((tones.gas[i] as number) / 255) * TONES + dither)) *
+        Math.floor(lit * TONES + dither)) *
       3;
     const own = (tones.stars[i] as number) / 255;
+    const more = (lifts.stars[i] as number) / SHINES;
     const star = own + (1 - own) * more;
-    if (star <= 0) return pack([gas[g] as number, gas[g + 1] as number, gas[g + 2] as number]);
-    const age = more > own ? aged : (tones.age[i] as number) / 255;
+    if (star <= 0) return word(gas[g] as number, gas[g + 1] as number, gas[g + 2] as number);
+    const age = ((more > own ? lifts : tones).age[i] as number) / 255;
     const s =
       (Math.floor(age * AGES + dither) * (TONES + 1) + Math.floor(star * TONES + dither)) * 3;
     // Starlight covers the gas behind it as it grows.
     const over = Math.min(1, star * 1.3);
-    const mixed = (k: number) =>
-      (gas[g + k] as number) + ((stars[s + k] as number) - (gas[g + k] as number)) * over;
-    return pack([mixed(0), mixed(1), mixed(2)]);
+    const rest = 1 - over;
+    return word(
+      (gas[g] as number) * rest + (stars[s] as number) * over,
+      (gas[g + 1] as number) * rest + (stars[s + 1] as number) * over,
+      (gas[g + 2] as number) * rest + (stars[s + 2] as number) * over,
+    );
   };
 }

@@ -6,13 +6,14 @@ import { clearingsOf, type Fog, fogOf } from "./cosmicweb-fog.ts";
 import { galaxiesOf, lightGalaxies } from "./cosmicweb-galaxies.ts";
 import { glowOf } from "./cosmicweb-glow.ts";
 import { GRID, historyOf, SIZE } from "./cosmicweb-gravity.ts";
-import { halosOf } from "./cosmicweb-halos.ts";
-import { inksOf, tonesOf } from "./cosmicweb-inks.ts";
-import { type Bright, lifeOf } from "./cosmicweb-life.ts";
+import { type Halos, halosOf } from "./cosmicweb-halos.ts";
+import { inksOf, starTone, tonesOf } from "./cosmicweb-inks.ts";
+import { type Living, lifeOf, type Point, type Turning } from "./cosmicweb-life.ts";
 import { emptyMatter, fineOf, lightMatter, matterAt } from "./cosmicweb-matter.ts";
 import { lightClose, lightNeighbours, platesOf } from "./cosmicweb-near.ts";
 import { ripplesOf } from "./cosmicweb-ripples.ts";
 import { firstLightOf, type Sky } from "./cosmicweb-sky.ts";
+import { embersOf, grainOf, streamsOf } from "./cosmicweb-streams.ts";
 import { wavesOf } from "./cosmicweb-waves.ts";
 import type { Scene } from "./SceneStage.tsx";
 import { keep, type Steps } from "./steps.ts";
@@ -49,8 +50,8 @@ const universe = (() => {
   };
 })();
 
-/** A new picture is painted every so many ticks, 32 seconds, or once it is gathered. */
-const ROUND = 256;
+/** A new picture is painted every so many ticks, 48 seconds, or once it is gathered. */
+const ROUND = 384;
 /** How many milliseconds of gathering go into a tick, and into a step of the first picture. */
 const WORKS = { tick: 3, first: 8 } as const;
 /** The clock has jumped when so many ticks are missing, or the picture is so many hours old. */
@@ -64,6 +65,8 @@ const PAINTS = 8;
 /** The faintest light that shows, how many times that of the middling pixel it is at least,
  * and how many doublings of it lie up to the brightest. */
 const [DARK, EMPTY, SPAN] = [8, 0.4, 8] as const;
+/** How much brighter an ember glows at most: in the web, and so much more before it. */
+const EMBERS = { old: 0.8, young: 1.1 } as const;
 /** Eases the brightest off, so that only a few points are nearly white. */
 const shoulder = (much: number) =>
   much < 0.66 ? much : 0.66 + 0.34 * (1 - Math.exp((0.66 - much) / 0.5));
@@ -130,15 +133,23 @@ export function createCosmicWeb(
       const starry = (sl[i] as number) * now.shines;
       coming.gas[i] = much * 255;
       coming.heat[i] = heat * 255;
-      coming.stars[i] = (1 - Math.exp(-starry)) * 255;
+      coming.stars[i] = starTone(starry);
       coming.age[i] = ((sw[i] as number) / ((sl[i] as number) + 1e-6)) * 255;
       if (i % 8192 === 0) yield;
     }
   }
-  let bright: Bright[] = [];
+  /** All that lives in the picture that is coming. */
+  let living: Living | undefined;
+  /** What is still to be found of what lives in the first picture. */
+  let rousing: Steps<void> | undefined;
+  /** The hour the picture that is seen is of. */
+  let seen: number | undefined;
   /** Gathers all that shines at an hour, roughly while the clock leaps. */
   function* gather(hour: number, rough: boolean): Steps<void> {
-    bright = [];
+    rousing = undefined;
+    const points: Point[] = [];
+    let turning: Turning[] = [];
+    let halos: Halos | undefined;
     const now = momentAt(hour);
     const from = CLUSTER.map((c, k) => c + (now.from[k] as number)) as unknown as Way;
     const to = CLUSTER.map((c, k) => c + (now.to[k] as number)) as unknown as Way;
@@ -150,7 +161,7 @@ export function createCosmicWeb(
     if (now.shines > 0) {
       const { history, plates } = universe;
       yield* matterAt(yield* history.until(now.grown), now.grown, matter);
-      const halos = yield* halosOf(matter.at);
+      halos = yield* halosOf(matter.at);
       yield* lightMatter(matter, halos, yield* universe.fine.steps(), now.grown, eye, rough, gas);
       yield* gas.gather();
       const close = yield* lightGalaxies(
@@ -162,40 +173,70 @@ export function createCosmicWeb(
         rough,
         (x, y, depth) => (fog ? fog.through(x, y, depth) ** (0.6 * now.fogs) : 1),
         stars,
-        bright,
+        points,
       );
       yield* stars.gather();
       yield* lightClose(plates, close, stars, width);
-      yield* lightNeighbours(plates, now.from, now.roll, eye, stars, width, height);
+      turning = yield* lightNeighbours(
+        plates,
+        now.from,
+        now.roll,
+        eye,
+        stars,
+        width,
+        height,
+        now.shines,
+        coming,
+      );
     }
     const sky = now.glows > 0 ? yield* universe.sky.steps() : undefined;
     yield* develop(now, sky?.(width, height, now.turned), fog);
+    const { gas: lit } = coming;
+    const stirs = points.map((one) => ({ ...one, flux: one.flux * now.shines }));
+    /** Finds where the gas of this picture glows and streams. */
+    const rouse = function* (): Steps<void> {
+      const takes = new Uint8Array(size);
+      const grain = yield* grainOf(lit, width, height, takes);
+      const embers = embersOf(lit, width, height, EMBERS.old + EMBERS.young * now.young);
+      yield;
+      const moments = halos && (yield* universe.history.until(now.grown));
+      const streams =
+        halos && moments
+          ? yield* streamsOf(moments, matter, halos, now.grown, eye, lit, grain)
+          : [];
+      living = { points: stirs, streams, embers, turning, takes };
+    };
+    if (seen !== undefined) return yield* rouse();
+    // Nobody waits for that before the first picture is there.
+    living = { points: stirs, streams: [], embers: [], turning, takes: new Uint8Array(size) };
+    rousing = rouse();
   }
+  /** How many of a tile's pixels show the picture that is seen: the others still show the
+   * one before it. */
+  let painted = 0;
+  /** When each of them is painted, row by row. */
+  const turns = new Uint8Array(order.length);
+  for (const [k, [x, y]] of order.entries()) turns[y * TILE + x] = k;
+  const life = lifeOf(width, height, (i, melts) => {
+    const [x, y] = [i % width, Math.floor(i / width)];
+    const old = melts && (turns[(y % TILE) * TILE + (x % TILE)] as number) >= painted;
+    words[i] = ink(old ? coming : shown, life.lifts, i, x, y);
+  });
   const paint = (from: number, to: number) => {
     for (const [left, top] of order.slice(from, to))
       for (let y = top; y < height; y += TILE)
         for (let x = left; x < width; x += TILE) {
           const i = y * width + x;
-          words[i] = ink(shown, i, x, y);
+          words[i] = ink(shown, life.lifts, i, x, y);
         }
   };
-  const life = lifeOf(width, height, (x, y, more, old) => {
-    const i = y * width + x;
-    words[i] = ink(shown, i, x, y, more, old);
-  });
-  const show = () => {
-    [shown, coming] = [coming, shown];
-    life.renew(bright);
-  };
 
-  /** The hour the picture that is seen is of, and the last tick it was asked for. */
-  let seen: number | undefined;
+  /** The last tick a picture was asked for. */
   let last = 0;
   /** The next picture on its way. */
   let next: { steps: Steps<void>; hour: number; ready: boolean } | undefined;
-  /** When the picture that is seen was put up, and how much of it is painted. */
+  /** When the picture that is seen was put up. */
   let begun = 0;
-  let painted = 0;
   /** Takes steps for so many milliseconds, and says whether that was the last of them. */
   const go = (steps: Steps<unknown>, most: number) => {
     const until = performance.now() + most;
@@ -210,13 +251,16 @@ export function createCosmicWeb(
   };
   /** What no hour has needed yet is made while there is nothing else to do. */
   const rest = universe.rest.steps();
-  /** Puts the next picture up, with so much of it painted. */
-  const turn = (tick: number, whole: boolean) => {
+  /** Puts the next picture up: painted whole, or bit by bit from here on. */
+  const turn = (tick: number, whole: boolean, still = false) => {
+    const sudden = whole || seen === undefined;
     seen = next?.hour;
     next = undefined;
-    show();
+    [shown, coming] = [coming, shown];
+    if (living) life.renew(living, tick, sudden);
     begun = tick;
     painted = whole ? order.length : 0;
+    if (whole && !still) life.stir(tick);
     if (whole) paint(0, order.length);
   };
   return {
@@ -242,18 +286,30 @@ export function createCosmicWeb(
         if (next && apart(next.hour, hour) > LEAP.hours) next = undefined;
         const rough = seen !== undefined && !still;
         while (!work(hour, Number.POSITIVE_INFINITY, rough));
-        turn(tick, true);
+        turn(tick, true, still);
         // A rough picture gives way to a fine one as soon as that is ready.
         if (rough) begun = tick - ROUND;
         return true;
       }
-      if (still) return false;
-      const melts = painted < order.length;
-      if (melts) paint(painted, ++painted);
-      if (!work(hour, WORKS.tick)) return life.stir(tick) || melts;
-      if (tick - begun >= ROUND) turn(tick, false);
-      else go(rest, WORKS.tick);
-      return life.stir(tick) || melts;
+      if (still) {
+        if (!life.still()) return false;
+        painted = order.length;
+        paint(0, painted);
+        return true;
+      }
+      // The next picture waits until the one before this is no longer needed.
+      if (painted < order.length) paint(painted, ++painted);
+      else if (rousing) {
+        if (go(rousing, WORKS.tick)) {
+          rousing = undefined;
+          if (living) life.renew(living, tick, false);
+        }
+      } else if (work(hour, WORKS.tick)) {
+        if (tick - begun >= ROUND) turn(tick, false);
+        else go(rest, WORKS.tick);
+      }
+      life.stir(tick);
+      return true;
     },
   };
 }

@@ -3,8 +3,9 @@ import { dot, type Eye, type Way } from "./cosmicweb-eye.ts";
 import type { Glow, Level } from "./cosmicweb-glow.ts";
 import { PARCELS } from "./cosmicweb-gravity.ts";
 import { type Halos, nearer } from "./cosmicweb-halos.ts";
-import { type Bright, STIRRING } from "./cosmicweb-life.ts";
+import type { Point } from "./cosmicweb-life.ts";
 import type { Matter } from "./cosmicweb-matter.ts";
+import { copyOf } from "./cosmicweb-streams.ts";
 import { smooth } from "./scene-noise.ts";
 import type { Steps } from "./steps.ts";
 
@@ -92,8 +93,11 @@ const [CLOSE, DISC] = [9, 0.024] as const;
 /** How strongly the galaxies of a clump crowd toward its heart: less than its gas. */
 const CROWDS = 0.55;
 
+/** Those at least so bright can glimmer. */
+const GLIMMERS = 0.1;
+
 /** Lights the galaxies an eye sees. `through` is how much light the fog lets by from a
- * depth at a pixel, and `bright` takes the brightest. */
+ * depth at a pixel, and `points` takes those that can glimmer. */
 export function* lightGalaxies(
   { parcel, off, born, light, own }: Galaxies,
   { at, deep }: Matter,
@@ -103,7 +107,7 @@ export function* lightGalaxies(
   rough: boolean,
   through: (x: number, y: number, depth: number) => number,
   glow: Glow,
-  bright: Bright[],
+  points: Point[],
 ): Steps<readonly Close[]> {
   const close: Close[] = [];
   const { place, right, up, ahead, focal, middle, far } = eye;
@@ -139,8 +143,14 @@ export function* lightGalaxies(
       }
       const [px, py] = [Math.floor(x) + 0.5, Math.floor(y) + 0.5];
       sharp.add(px, py, Math.min(3, flux * 0.8), old);
-      if (flux > 0.9 && bright.length < STIRRING)
-        bright.push({ x: Math.floor(x), y: Math.floor(y), old, which });
+      if (flux > GLIMMERS)
+        points.push({
+          which: which * 125 + copyOf(copy),
+          x: Math.floor(x),
+          y: Math.floor(y),
+          flux,
+          old,
+        });
       if (flux <= 0.5) continue;
       // A disc seen from a side is a short line, and anything else a round.
       if (flat && flux > 0.6) {
@@ -209,7 +219,8 @@ export function* lightGalaxies(
       wide: smooth(150, 700, mass),
       turn: 0,
       flat: false,
-      which: parcel.length + k,
+      // Its rank changes as it grows, so it is known by where it is.
+      which: heart.reduce((sum, c) => sum * 64 + (Math.round(c / 2) & 63), 1),
     });
   }
   return close;
