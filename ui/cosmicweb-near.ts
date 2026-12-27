@@ -207,6 +207,8 @@ function drawGalaxy(placed: Placed, { light, warm }: Glow, width: number, much =
 /** Less light than this isn't drawn. */
 const FAINTEST = 0.004;
 
+/** How far the rim of a disc goes, in pixels, before all of it is painted anew. */
+const MOVES = 0.7;
 /** Lets a disc that was not drawn yet turn over what is, once in `takes` ticks, its arms
  * trailing. `tones` are those of the picture, and `shines` how much of their light stars
  * give in it. */
@@ -220,26 +222,32 @@ function turningOf(
 ): Turning {
   const { side, young, old, disc } = placed.plate;
   const deep = 1 / Math.sqrt(flatness(disc, placed.pose.tilt));
-  // The pixels it may light by which quarter of them they are, each with its place on the
-  // plate, the heart's light and all that lies behind.
-  const quarters = [0, 1, 2, 3].map(() => ({ at: [] as number[], parts: [] as number[] }));
+  // The pixels it may light in a few shares, one of which is seen to a tick, each pixel with
+  // its place on the plate, the heart's light and all that lies behind. The smaller a disc
+  // and the slower it turns, the longer until any of it has moved.
+  const slow = (MOVES * takes) / (TURN * placed.radius) > 16;
+  const apart = slow ? 4 : 2;
+  const shares = Array.from({ length: apart ** 2 }, () => ({
+    at: [] as number[],
+    parts: [] as number[],
+  }));
   each(placed, width, light.length / width, (i, along, over, heart) => {
     if (along * along + over * over >= 1 && heart < FAINTEST) return;
-    const quarter = quarters[((i % width) & 1) + (Math.floor(i / width) & 1) * 2];
-    quarter?.at.push(i);
-    quarter?.parts.push(along, over, heart, light[i] as number, warm[i] as number);
+    const share = shares[((i % width) % apart) + (Math.floor(i / width) % apart) * apart];
+    share?.at.push(i);
+    share?.parts.push(along, over, heart, light[i] as number, warm[i] as number);
   });
-  const kept = quarters.map(({ at, parts }) => ({
+  const kept = shares.map(({ at, parts }) => ({
     at: Uint32Array.from(at),
     parts: Float32Array.from(parts),
   }));
-  /** Which quarters were painted since it was settled. */
+  /** Which shares were painted since it was settled. */
   let painted = 0;
-  const go = (quarter: number, tick: number, dab?: (i: number) => void) => {
-    const { at, parts } = kept[quarter] as (typeof kept)[number];
+  const go = (share: number, tick: number, dab?: (i: number) => void) => {
+    const { at, parts } = kept[share] as (typeof kept)[number];
     const angle = ((tick % takes) / takes) * TURN;
     const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
-    const anew = (painted & (1 << quarter)) === 0;
+    const anew = (painted & (1 << share)) === 0;
     for (let k = 0, p = 0; k < at.length; k++, p += 5) {
       const i = at[k] as number;
       const [x, y] = [parts[p] as number, parts[p + 1] as number];
@@ -260,13 +268,15 @@ function turningOf(
   };
   return {
     settle(tick) {
-      for (let quarter = 0; quarter < 4; quarter++) go(quarter, tick);
+      for (let share = 0; share < kept.length; share++) go(share, tick);
       painted = 0;
     },
     turn(tick, dab) {
-      go(tick & 3, tick, dab);
-      painted |= 1 << (tick & 3);
+      const share = tick % kept.length;
+      go(share, tick, dab);
+      painted |= 1 << share;
     },
+    round: kept.length,
   };
 }
 

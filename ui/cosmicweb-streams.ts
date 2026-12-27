@@ -4,7 +4,7 @@ import { MOVED, type Moment, PARCELS, SIZE } from "./cosmicweb-gravity.ts";
 import { type Halos, nearer } from "./cosmicweb-halos.ts";
 import { type Ember, EVEN, type Stream } from "./cosmicweb-life.ts";
 import type { Matter } from "./cosmicweb-matter.ts";
-import { smooth } from "./scene-noise.ts";
+import { once, smooth } from "./scene-noise.ts";
 import type { Steps } from "./steps.ts";
 
 const { hash } = pixelArt;
@@ -87,6 +87,12 @@ const [DENSE, FOLLOWED] = [1.4, 0.22] as const;
 /** How far ripples grow while a parcel is followed, and how many pixels its light runs, at
  * least and at most. */
 const [GROWS, SHORT, LONG] = [0.14, 14, 64] as const;
+/** The parcels that are followed. */
+const followed = once(() =>
+  Uint32Array.from({ length: PARCELS }, (_, i) => i).filter((i) => hash(i, 11) <= FOLLOWED),
+);
+/** Where a parcel stands in line: neighbours would crowd one another out in rows. */
+const turnOf = (i: number) => (i * 227207) % PARCELS;
 /** The gas under a stream is at least so bright, of 255. */
 const LIT = 34;
 /** What is nearer than this is out of focus, and has no threads to run down. */
@@ -138,15 +144,22 @@ export function* streamsOf(
       ? 0
       : (gas[Math.floor(y) * width + Math.floor(x)] as number);
   const last = long * 1.6 + 12;
-  const copies = eye.copies.map(
-    (copy) => [copyOf(copy), dot(copy, right), dot(copy, up), dot(copy, ahead)] as const,
+  const copies = Float64Array.from(
+    eye.copies.flatMap((copy) => [copyOf(copy), dot(copy, right), dot(copy, up), dot(copy, ahead)]),
   );
-  const streams: Stream[] = [];
-  for (let k = 0; k < PARCELS; k++) {
-    if (k % 8192 === 0) yield;
-    // In an order of their own, or neighbours would crowd one another out in rows.
-    const i = (k * 40503) % PARCELS;
-    if ((dense[i] as number) < DENSE || hash(i, 11) > FOLLOWED) continue;
+  /** Where streams may set out from: whose turn it is, then which parcel, in which copy of
+   * the cube, where that is in the picture and how large. */
+  const starts: (readonly [
+    turn: number,
+    i: number,
+    c: number,
+    x: number,
+    y: number,
+    scale: number,
+  ])[] = [];
+  for (const [k, i] of followed().entries()) {
+    if (k % 1024 === 0) yield;
+    if ((dense[i] as number) < DENSE) continue;
     // Where it is from the eye: aside, up and ahead.
     const dx = nearer((at[i * 3] as number) - place[0]);
     const dy = nearer((at[i * 3 + 1] as number) - place[1]);
@@ -154,32 +167,38 @@ export function* streamsOf(
     const sx = dx * right[0] + dy * right[1] + dz * right[2];
     const sy = dx * up[0] + dy * up[1] + dz * up[2];
     const sz = dx * ahead[0] + dy * ahead[1] + dz * ahead[2];
-    let way: Way | undefined;
-    for (const [copy, aside, above, beyond] of copies) {
-      const depth = sz + beyond;
+    for (let c = 0; c < copies.length; c += 4) {
+      const depth = sz + (copies[c + 3] as number);
       if (depth < NEAREST || depth > last) continue;
       const scale = focal / depth;
-      const x = middle[0] + (sx + aside) * scale;
-      const y = middle[1] - (sy + above) * scale;
-      if (lit(x, y) < LIT) continue;
-      const cell = Math.floor(y / APART) * Math.ceil(width / APART) + Math.floor(x / APART);
-      if (taken[cell]) continue;
-      way ??= goes(i).map(
-        (c, axis) => c - (drift[axis] as number) / Math.max(1, held),
-      ) as unknown as Way;
-      const [vx, vy] = [dot(way, right) * scale, -dot(way, up) * scale];
-      const far = Math.hypot(vx, vy);
-      if (far < SHORT * 0.6) continue;
-      const path = led(x, y, vx / far, vy / far, Math.max(SHORT, Math.min(LONG, far)), grain, lit);
-      if (!path) continue;
-      taken[cell] = 1;
-      streams.push({
-        which: i * 125 + copy,
-        way: path,
-        long: path.length * (0.2 + 0.2 * hash(i, 13)),
-        wide: 3.4 + 3 * hash(i, 12) ** 2,
-      });
+      const x = middle[0] + (sx + (copies[c + 1] as number)) * scale;
+      const y = middle[1] - (sy + (copies[c + 2] as number)) * scale;
+      if (lit(x, y) >= LIT) starts.push([turnOf(i) * copies.length + c, i, c, x, y, scale]);
     }
+  }
+  yield;
+  starts.sort(([a], [b]) => a - b);
+  yield;
+  const streams: Stream[] = [];
+  for (const [k, [, i, c, x, y, scale]] of starts.entries()) {
+    if (k % 256 === 0) yield;
+    const cell = Math.floor(y / APART) * Math.ceil(width / APART) + Math.floor(x / APART);
+    if (taken[cell]) continue;
+    const way = goes(i).map(
+      (much, axis) => much - (drift[axis] as number) / Math.max(1, held),
+    ) as unknown as Way;
+    const [vx, vy] = [dot(way, right) * scale, -dot(way, up) * scale];
+    const far = Math.hypot(vx, vy);
+    if (far < SHORT * 0.6) continue;
+    const path = led(x, y, vx / far, vy / far, Math.max(SHORT, Math.min(LONG, far)), grain, lit);
+    if (!path) continue;
+    taken[cell] = 1;
+    streams.push({
+      which: i * 125 + (copies[c] as number),
+      way: path,
+      long: path.length * (0.2 + 0.2 * hash(i, 13)),
+      wide: 3.4 + 3 * hash(i, 12) ** 2,
+    });
   }
   return streams;
 }

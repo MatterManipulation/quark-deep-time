@@ -38,6 +38,8 @@ export interface Turning {
   settle(tick: number): void;
   /** Goes on to a tick, and calls `dab` with each pixel that changed. */
   turn(tick: number, dab: (i: number) => void): void;
+  /** In how many ticks it sees to all of its pixels. */
+  round: number;
 }
 /** All that lives in a picture. */
 export interface Living {
@@ -82,6 +84,14 @@ const lightOf = (cells: number): Light => ({
   now: new Float32Array(cells),
   shown: new Uint8Array(cells),
 });
+
+/** How a star's light thins out about it, by how far off a place is, squared, in its width:
+ * a sharp heart, and faint light as far as `HALO`. */
+const [HALO, THINS] = [3.6, 32] as const;
+const thins = Float32Array.from(
+  { length: HALO ** 2 * THINS + 1 },
+  (_, k) => (1 + k / THINS) ** -1.6 - 0.016,
+);
 
 /** What stirs between one picture and the next: light runs down the threads, gas glows,
  * galaxies glimmer, spirals turn, and now and then a quasar lights. `dab` paints a pixel
@@ -167,11 +177,13 @@ export function lifeOf(width: number, height: number, dab: (i: number, melts: bo
   /** Lights a star at a pixel: a sharp heart about so wide, and light that thins out far
    * about it. */
   const shine = ({ x, y, old }: Point, wide: number, much: number) => {
-    const reach = Math.ceil(wide * 3.6);
+    const reach = Math.ceil(wide * HALO);
+    const finely = THINS / (wide * wide);
     for (let j = Math.max(0, y - reach); j <= Math.min(height - 1, y + reach); j++)
       for (let i = Math.max(0, x - reach); i <= Math.min(width - 1, x + reach); i++) {
-        const off = ((i - x) * (i - x) + (j - y) * (j - y)) / (wide * wide);
-        const own = much * ((1 + off) ** -1.6 - 0.016);
+        const off = ((i - x) * (i - x) + (j - y) * (j - y)) * finely + 0.5;
+        if (off >= thins.length) continue;
+        const own = much * (thins[off | 0] as number);
         const o = j * width + i;
         const before = shone[o] as number;
         if (own < 0.02 || own <= before) continue;
@@ -292,7 +304,7 @@ export function lifeOf(width: number, height: number, dab: (i: number, melts: bo
     sleeps = false;
     for (const one of living.turning) {
       one.settle(tick);
-      for (let k = 0; k < 4; k++) one.turn(tick + k, (i) => dab(i, false));
+      for (let k = 0; k < one.round; k++) one.turn(tick + k, (i) => dab(i, false));
     }
     const burns = burning(tick);
     glimmer(tick, burns);

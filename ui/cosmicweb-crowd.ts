@@ -46,12 +46,19 @@ interface Held<T> {
   one: T;
   /** How it is in the newest picture, if it still shines as it was in the one before. */
   later: T | undefined;
-  here: number;
+  /** How much of it was there at a tick: from then on it comes, if it `stays`, or goes. */
+  was: number;
+  since: number;
   stays: boolean;
   /** How strongly it shines in the picture now, for whoever keeps that. */
   shows: number;
   turn: Turn | undefined;
+  /** It is dark from a tick until another, and needs no seeing to. */
+  rests: number;
+  wakes: number;
 }
+const hereAt = <T>({ was, since, stays }: Held<T>, tick: number) =>
+  Math.max(0, Math.min(1, was + ((stays ? 1 : -1) * (tick - since)) / EASES));
 /** Things that come and go with the pictures, and shine up on their own time in between. */
 export function crowdOf<T extends { which: number }>() {
   let held: Held<T>[] = [];
@@ -67,11 +74,31 @@ export function crowdOf<T extends { which: number }>() {
         const { from, takes, strong } = own?.turn ?? { from: 0, takes: 0, strong: 0 };
         const shines = strong > 0 && tick > from && tick < from + takes;
         return own
-          ? { ...own, one: shines ? own.one : one, later: shines ? one : undefined, stays: true }
-          : { one, later: undefined, here: sudden ? 1 : 0, stays: true, shows: 0, turn: undefined };
+          ? {
+              ...own,
+              one: shines ? own.one : one,
+              later: shines ? one : undefined,
+              was: hereAt(own, tick),
+              since: tick,
+              stays: true,
+            }
+          : {
+              one,
+              later: undefined,
+              was: sudden ? 1 : 0,
+              since: tick,
+              stays: true,
+              shows: 0,
+              turn: undefined,
+              rests: 0,
+              wakes: 0,
+            };
       });
-      const gone = [...known.values()].filter(({ here }) => here > 0);
-      held = [...come, ...gone.map((own) => ({ ...own, stays: false }))];
+      const gone = [...known.values()].filter((own) => hereAt(own, tick) > 0);
+      held = [
+        ...come,
+        ...gone.map((own) => ({ ...own, was: hereAt(own, tick), since: tick, stays: false })),
+      ];
     },
     /** Goes on by a tick, and sees to one in every `of`, others each tick: calls `take`
      * with how far through its time it is, 0 to 1, and how brightly it shines. */
@@ -83,7 +110,7 @@ export function crowdOf<T extends { which: number }>() {
     ) {
       for (let k = tick % of; k < held.length; k += of) {
         const own = held[k] as Held<T>;
-        own.here = Math.max(0, Math.min(1, own.here + (own.stays ? of : -of) / EASES));
+        if (tick >= own.rests && tick < own.wakes) continue;
         let { turn } = own;
         if (!turn || tick >= turn.over || tick < turn.begins) {
           turn = turnOf(own.one.which, tick, ...times(own.one));
@@ -91,11 +118,13 @@ export function crowdOf<T extends { which: number }>() {
         }
         const at = (tick - turn.from) / turn.takes;
         const shines = turn.strong > 0 && at > 0 && at < 1;
-        if (shines) take(own, at, own.here * turn.strong * swell(at));
+        if (shines) take(own, at, hereAt(own, tick) * turn.strong * swell(at));
         else {
           if (own.shows > 0) take(own, 0, 0);
           own.one = own.later ?? own.one;
           own.later = undefined;
+          own.rests = tick;
+          own.wakes = at <= 0 && turn.strong > 0 ? turn.from : turn.over;
         }
       }
     },

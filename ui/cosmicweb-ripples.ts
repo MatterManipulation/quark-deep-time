@@ -61,9 +61,21 @@ export function* ripplesOf(
   const white = waves.empty();
   yield* waves.toWaves(field, white);
   const unit = (2 * Math.PI) / size;
-  /** The waves with each made `of(k along x, y, z, k²)` as strong, turned a quarter if the
-   * field is a slope. */
-  function* shaped(of: (x: number, y: number, z: number, kk: number) => number, slope: boolean) {
+  const strengths = new Float64Array(3 * (n / 2) ** 2 + 1);
+  /** How strong a wave of so great a k² is, worked out once for each. */
+  const strength = (kk: number) => {
+    const key = Math.round(kk / (unit * unit));
+    const known = strengths[key] as number;
+    if (known > 0) return known;
+    const s =
+      Math.sqrt((STRENGTH * power(Math.sqrt(kk)) * cells) / size ** 3) *
+      Math.exp((-kk * shortest * shortest) / 40);
+    strengths[key] = s;
+    return s;
+  };
+  /** The ripples themselves, or how far they draw matter along an axis: their slope, whose
+   * waves are turned a quarter. */
+  function* shaped(axis?: 0 | 1 | 2) {
     const waved: Waves = waves.empty();
     for (let z = 0, i = 0; z < n; z++) {
       if (z % 8 === 0) yield;
@@ -75,11 +87,12 @@ export function* ripplesOf(
           const kk = kx * kx + ky * ky + kz * kz;
           if (kk <= ((2 * Math.PI) / longest) ** 2 || x === n / 2 || y === n / 2 || z === n / 2)
             continue;
-          const much = (of(kx, ky, kz, kk) * Math.exp((-kk * shortest * shortest) / 40)) / cells;
+          const along = axis === undefined ? kk : axis === 0 ? kx : axis === 1 ? ky : kz;
+          const much = (strength(kk) * along) / kk / cells;
           const re = (white.re[i] as number) * much;
           const im = (white.im[i] as number) * much;
-          waved.re[i] = slope ? -im : re;
-          waved.im[i] = slope ? re : im;
+          waved.re[i] = axis === undefined ? re : -im;
+          waved.im[i] = axis === undefined ? im : re;
         }
     }
     yield;
@@ -87,21 +100,5 @@ export function* ripplesOf(
     yield* waves.toField(waved, made);
     return made;
   }
-  const strengths = new Float64Array(3 * (n / 2) ** 2 + 1);
-  const strength = (kk: number) => {
-    const key = Math.round(kk / (unit * unit));
-    const known = strengths[key] as number;
-    if (known > 0) return known;
-    const s = Math.sqrt((STRENGTH * power(Math.sqrt(kk)) * cells) / size ** 3);
-    strengths[key] = s;
-    return s;
-  };
-  return {
-    dense: yield* shaped((_x, _y, _z, kk) => strength(kk), false),
-    drawn: [
-      yield* shaped((x, _y, _z, kk) => (strength(kk) * x) / kk, true),
-      yield* shaped((_x, y, _z, kk) => (strength(kk) * y) / kk, true),
-      yield* shaped((_x, _y, z, kk) => (strength(kk) * z) / kk, true),
-    ],
-  };
+  return { dense: yield* shaped(), drawn: [yield* shaped(0), yield* shaped(1), yield* shaped(2)] };
 }

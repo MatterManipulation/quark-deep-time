@@ -118,23 +118,41 @@ export function* lightGalaxies(
     Level,
     Level,
   ];
-  /** Lights one, so far from the eye, in every copy of the cube. */
-  const shine = (near: Way, { power, old, wide, turn, flat, which }: Look) => {
-    for (const copy of eye.copies) {
-      const [x0, y0, z0] = [near[0] + copy[0], near[1] + copy[1], near[2] + copy[2]];
-      const depth = x0 * ahead[0] + y0 * ahead[1] + z0 * ahead[2];
-      if (depth < 1.2 || depth > far) continue;
-      const way: Way = [x0, y0, z0];
+  const copies = Float64Array.from(
+    eye.copies.flatMap((copy) => [dot(copy, right), dot(copy, up), dot(copy, ahead)]),
+  );
+  /** In which copies of the cube a place is in the picture, and where and how far off. */
+  const seen = eye.copies.map(() => ({ copy: 0, x: 0, y: 0, depth: 0 }));
+  /** Finds a place, so far from the eye, in all of them, and says in how many it is seen. */
+  const find = (nx: number, ny: number, nz: number): number => {
+    const sx = nx * right[0] + ny * right[1] + nz * right[2];
+    const sy = nx * up[0] + ny * up[1] + nz * up[2];
+    const sz = nx * ahead[0] + ny * ahead[1] + nz * ahead[2];
+    let n = 0;
+    for (let c = 0; c < copies.length; c += 3) {
+      const depth = sz + (copies[c + 2] as number);
+      if (!(depth >= 1.2 && depth <= far)) continue;
       const scale = focal / depth;
-      const x = middle[0] + dot(way, right) * scale;
-      const y = middle[1] - dot(way, up) * scale;
-      if (x < 1 || y < 1 || x >= width - 1 || y >= height - 1) continue;
-      const flux =
-        power *
-        (focal / 560) *
-        (34 / depth) ** 2 *
-        Math.min(1, (far - depth) / 30) *
-        through(x, y, depth);
+      const x = middle[0] + (sx + (copies[c] as number)) * scale;
+      if (!(x >= 1 && x < width - 1)) continue;
+      const y = middle[1] - (sy + (copies[c + 1] as number)) * scale;
+      if (!(y >= 1 && y < height - 1)) continue;
+      const one = seen[n++] as (typeof seen)[number];
+      one.copy = c / 3;
+      one.x = x;
+      one.y = y;
+      one.depth = depth;
+    }
+    return n;
+  };
+  /** Lights one wherever it was found. */
+  const shine = (n: number, { power, old, wide, turn, flat, which }: Look) => {
+    for (let k = 0; k < n; k++) {
+      const { copy, x, y, depth } = seen[k] as (typeof seen)[number];
+      const scale = focal / depth;
+      const bare = power * (focal / 560) * (34 / depth) ** 2 * Math.min(1, (far - depth) / 30);
+      if (bare < 0.03) continue;
+      const flux = bare * through(x, y, depth);
       if (flux < 0.03) continue;
       const radius = scale * DISC * Math.min(3, power) ** 0.4;
       if (depth < CLOSE && radius > 1.6) {
@@ -145,7 +163,7 @@ export function* lightGalaxies(
       sharp.add(px, py, Math.min(3, flux * 0.8), old);
       if (flux > GLIMMERS)
         points.push({
-          which: which * 125 + copyOf(copy),
+          which: which * 125 + copyOf(eye.copies[copy] as Way),
           x: Math.floor(x),
           y: Math.floor(y),
           flux,
@@ -171,6 +189,8 @@ export function* lightGalaxies(
     }
   };
   const many = rough ? Math.min(ROUGHLY, parcel.length) : parcel.length;
+  /** How much brighter all shine while the web is young. */
+  const early = 1 + 2.5 * (1 - smooth(0.15, 0.34, grown));
   for (let k = 0; k < many; k++) {
     if (k % BREATH === 0) yield;
     const since = grown / (born[k] as number);
@@ -179,28 +199,32 @@ export function* lightGalaxies(
     const x = (at[i * 3] as number) + (off[k * 3] as number);
     const y = (at[i * 3 + 1] as number) + (off[k * 3 + 1] as number);
     const z = (at[i * 3 + 2] as number) + (off[k * 3 + 2] as number);
-    const near: [number, number, number] = [
-      nearer(x - place[0]),
-      nearer(y - place[1]),
-      nearer(z - place[2]),
-    ];
+    let nx = nearer(x - place[0]);
+    let ny = nearer(y - place[1]);
+    let nz = nearer(z - place[2]);
     const held = halos.all[halos.of[i] as number];
     let crowded = 1;
     if (held) {
       crowded = 1 + 1.6 * held.firm;
-      const heart: Way = [nearer(x - held.at[0]), nearer(y - held.at[1]), nearer(z - held.at[2])];
-      const share = Math.min(1, Math.hypot(...heart) / held.reach) ** CROWDS;
-      for (const axis of [0, 1, 2] as const) near[axis] -= heart[axis] * (1 - share) * held.firm;
+      const hx = nearer(x - held.at[0]);
+      const hy = nearer(y - held.at[1]);
+      const hz = nearer(z - held.at[2]);
+      const share = Math.min(1, Math.sqrt(hx * hx + hy * hy + hz * hz) / held.reach) ** CROWDS;
+      nx -= hx * (1 - share) * held.firm;
+      ny -= hy * (1 - share) * held.firm;
+      nz -= hz * (1 - share) * held.firm;
     }
+    const n = find(nx, ny, nz);
+    if (n === 0) continue;
     const age = smooth(1.4, 5.5, since);
-    shine(near, {
+    shine(n, {
       // Newborn stars outshine all that come after.
       power:
         crowded *
         (light[k] as number) *
         smooth(1, 1.12, since) *
         (1 + 11 * (1 - smooth(1, 3, since))) *
-        (1 + 2.5 * (1 - smooth(0.15, 0.34, grown))),
+        early,
       old: Math.min(
         1,
         age * 0.6 + smooth(0.4, 0.8, deep[i] as number) * (0.3 + (own[k * 3] as number) * 0.7),
@@ -213,7 +237,12 @@ export function* lightGalaxies(
   }
   for (const [k, { at: heart, mass, firm }] of halos.all.entries()) {
     if (k % 64 === 0) yield;
-    shine(heart.map((c, axis) => nearer(c - (place[axis] as number))) as unknown as Way, {
+    const n = find(
+      nearer(heart[0] - place[0]),
+      nearer(heart[1] - place[1]),
+      nearer(heart[2] - place[2]),
+    );
+    shine(n, {
       power: kingly(mass) * firm,
       old: smooth(14, 130, mass),
       wide: smooth(150, 700, mass),

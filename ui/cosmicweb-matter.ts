@@ -8,8 +8,10 @@ import { smooth } from "./scene-noise.ts";
 import type { Steps } from "./steps.ts";
 
 const SPACING = SIZE / GRID;
-/** How many parcels are done before it stops for breath: found, and lit. */
-const [BREATH, LIT] = [8192, 512] as const;
+const SHIFT = Math.log2(GRID);
+/** How many parcels are found before it stops for breath, and how many rows of them lit. A
+ * phone that takes its time over a background is slow enough to feel longer stretches. */
+const [BREATH, ROWS] = [4096, 2] as const;
 
 /** Where all matter is at one time, between two moments gravity was worked out for. */
 export interface Matter {
@@ -19,9 +21,12 @@ export interface Matter {
   dense: Float32Array;
   /** How deep it lies in gravity's wells, 0 to about 1. */
   deep: Float32Array;
+  /** Each parcel's place as the eye that looks has it: across, down and away. */
+  seen: Float32Array;
 }
 export const emptyMatter = (): Matter => ({
   at: new Float32Array(PARCELS * 3),
+  seen: new Float32Array(PARCELS * 3),
   dense: new Float32Array(PARCELS),
   deep: new Float32Array(PARCELS),
 });
@@ -49,17 +54,18 @@ export function* matterAt(moments: readonly Moment[], grown: number, to: Matter)
   const wFrom = early ? grown / from.grown : 1 - h01 - h11 / post;
   const wTill = early ? 0 : h01 + h10 / pre;
   const wAfter = early ? 0 : h11 / post;
+  const { at } = to;
+  const [m0, m1, m2, m3] = [before.moved, from.moved, till.moved, after.moved];
+  const [w0, w1, w2, w3] = [wBefore * MOVED, wFrom * MOVED, wTill * MOVED, wAfter * MOVED];
+  const mask = GRID - 1;
   for (let i = 0; i < PARCELS; i++) {
-    for (let axis = 0; axis < 3; axis++) {
-      const j = i * 3 + axis;
-      to.at[j] =
-        (((i / GRID ** axis) & (GRID - 1)) + 0.5) * SPACING +
-        MOVED *
-          (wBefore * (before.moved[j] as number) +
-            wFrom * (from.moved[j] as number) +
-            wTill * (till.moved[j] as number) +
-            wAfter * (after.moved[j] as number));
-    }
+    for (let axis = 0, j = i * 3, k = i; axis < 3; axis++, j++, k = (k / GRID) | 0)
+      at[j] =
+        ((k & mask) + 0.5) * SPACING +
+        (m0[j] as number) * w0 +
+        (m1[j] as number) * w1 +
+        (m2[j] as number) * w2 +
+        (m3[j] as number) * w3;
     const d = (from.dense[i] as number) * (1 - t) + (till.dense[i] as number) * t;
     const s = (from.deep[i] as number) * (1 - t) + (till.deep[i] as number) * t;
     to.dense[i] = ((d - 96) / 16) * (early ? grown / from.grown : 1);
@@ -72,6 +78,8 @@ export function* matterAt(moments: readonly Moment[], grown: number, to: Matter)
 const GATHERS = 0.6;
 /** How deep a well has to be for the gas that falls into it to be shocked warm, 0 to 1. */
 const WARMS = [0.36, 0.74] as const;
+/** How much hotter gas is for being struck, for each time brighter it is. */
+const HEATS = 0.4;
 /** How many pixels apart the light that fills a cell may lie, and in a rough picture. */
 const [APART, ROUGH] = [3.6, 12] as const;
 /** How many times a cell is filled along each side at most. */
@@ -149,36 +157,24 @@ const falling = (cusp: number) => ({
 });
 const CUSP = falling(1.15);
 
-/** What a cell's matter is, wherever it is seen: how warm, and how far about a clump's heart
- * it lies, which is at (`hx`, `hy`, `hz`), if it does. */
-interface Held {
-  heat: number;
-  inside: number;
-  hx: number;
-  hy: number;
-  hz: number;
-}
-/** How a copy of it is seen: how many times it is filled along each side, and how brightly,
- * firmly and softly, whether all alike, and where the copy stands. */
-interface Seen {
-  na: number;
-  nb: number;
-  nc: number;
-  shine: number;
-  holds: number;
-  softness: number;
-  level: boolean;
-  cx: number;
-  cy: number;
-  cz: number;
-}
+/** Cells that look narrower than this, in pixels, are lit eight together. */
+const NARROW = 3;
+/** How finely depths are told apart where what hangs on them alone is kept. */
+const DEPTHS = 64;
+/** A cell as the eye has it, in the order these are kept in: its first corner and what each
+ * side, and each two and three together, add to that, across, down and away; then how
+ * brightly it shines, how warm it is, where the clump is whose heart draws it in, how near
+ * that is and how firmly it does; and where the copy it is seen in stands. */
+const CELL = { across: 0, down: 8, away: 16, shine: 24, heat: 25, heart: 26, inside: 29 } as const;
+const [HOLDING, COPY, NUMBERS] = [30, 31, 34] as const;
 
 /** Lights the matter an eye sees. Between the parcels it is one unbroken sheet, folded over
  * itself (Abel, Hahn and Kaehler 2012), so each cell between eight of them is filled with
  * as many more as its size in the picture asks for. */
 export function* lightMatter(
-  { at, dense, deep }: Matter,
+  { at, dense, deep, seen }: Matter,
   halos: Halos,
+  struck: Float32Array | undefined,
   fine: Fine,
   grown: number,
   eye: Eye,
@@ -190,14 +186,9 @@ export function* lightMatter(
   const [ux, uy, uz] = up;
   const [ax, ay, az] = ahead;
   const [px, py, pz] = place;
-  /** A cell's corners as the eye has them: across, down and away. */
-  const across = new Float64Array(8);
-  const down = new Float64Array(8);
-  const away = new Float64Array(8);
-  /** How long its sides are, about, seen from the eye. */
-  const sides = new Float64Array(3);
+  const [mx, my] = middle;
   const apart = rough ? ROUGH : APART;
-  const [wide, high] = [middle[0] / focal, middle[1] / focal];
+  const [wide, high] = [mx / focal, my / focal];
   // A rough picture does without the faint web far beyond.
   const last = rough ? Math.min(far, eye.long + 22) : far;
   // The smallest fall together first.
@@ -206,44 +197,87 @@ export function* lightMatter(
   // Matter that has hardly moved still lies in rows, which only softness hides.
   const soft = 0.6 + 0.75 * (1 - smooth(0.15, 0.45, grown));
   const levels = Array.from({ length: 12 }, (_, k) => glow.level(2 ** (k - 4)));
-  const copies = new Float64Array(
-    eye.copies.flatMap((way) => [dot(way, right), -dot(way, up), dot(way, ahead)]),
-  );
   const { nearer: pull, brighter } = CUSP;
-  /** Fills the cell whose corners were found with light. A function of its own, so that the
-   * engine makes it as fast as it can. */
+  /** What hangs on a cell's depth alone: how much of its light comes through, thin and dense,
+   * how far out of focus it is, how finely it is filled and how softly. */
+  const depths = Array.from({ length: 5 }, () => new Float32Array(Math.ceil(far * DEPTHS) + 1));
+  const [thin, thickly, blurred, filled, softly] = depths as [
+    Float32Array,
+    Float32Array,
+    Float32Array,
+    Float32Array,
+    Float32Array,
+  ];
+  for (let k = 0; k < thin.length; k++) {
+    const depth = (k + 0.5) / DEPTHS;
+    // What is near is out of focus, and what is far beyond counts for little.
+    const blurs = 1 - smooth(7, 15, depth);
+    thin[k] = eye.dims(depth, 0) * focal * focal;
+    thickly[k] = eye.dims(depth, 1) * focal * focal;
+    blurred[k] = blurs;
+    filled[k] = focal / depth / (apart * (2.6 - 1.6 * eye.keen(depth) + 1.2 * blurs));
+    softly[k] = (focal / depth) * soft * (1 + 0.35 * blurs);
+  }
+  yield;
+  for (let i = 0, j = 0; i < PARCELS; i++, j += 3) {
+    const x = at[j] as number;
+    const y = at[j + 1] as number;
+    const z = at[j + 2] as number;
+    seen[j] = x * rx + y * ry + z * rz;
+    seen[j + 1] = -(x * ux + y * uy + z * uz);
+    seen[j + 2] = x * ax + y * ay + z * az;
+    if (i % BREATH === 0) yield;
+  }
+  const cell = new Float64Array(NUMBERS);
+  /** Fills the cell that was found with light, so many times along each side. A function of
+   * its own, so that the engine makes it as fast as it can. */
   const strew = (
     i: number,
-    { heat, inside, hx, hy, hz }: Held,
-    { na, nb, nc, shine, holds, softness, level, cx, cy, cz }: Seen,
+    na: number,
+    nb: number,
+    nc: number,
+    softness: number,
+    level: number,
   ) => {
     // Each cell is filled out of step with the next, or an even place would show a weave.
-    const [ju, jv, jw] = [(i * 0.7548777) % 1, (i * 0.5698403) % 1, (i * 0.3819661) % 1];
+    const ju = (i * 0.7548777) % 1;
+    const jv = (i * 0.5698403) % 1;
+    const jw = (i * 0.3819661) % 1;
     const block = blockOf(i, i / GRID, i / GRID ** 2);
-    const p0 = across[0] as number;
-    const p1 = across[1] as number;
-    const p2 = across[2] as number;
-    const p3 = across[3] as number;
-    const p4 = across[4] as number;
-    const p5 = across[5] as number;
-    const p6 = across[6] as number;
-    const p7 = across[7] as number;
-    const q0 = down[0] as number;
-    const q1 = down[1] as number;
-    const q2 = down[2] as number;
-    const q3 = down[3] as number;
-    const q4 = down[4] as number;
-    const q5 = down[5] as number;
-    const q6 = down[6] as number;
-    const q7 = down[7] as number;
-    const r0 = away[0] as number;
-    const r1 = away[1] as number;
-    const r2 = away[2] as number;
-    const r3 = away[3] as number;
-    const r4 = away[4] as number;
-    const r5 = away[5] as number;
-    const r6 = away[6] as number;
-    const r7 = away[7] as number;
+    const p0 = cell[0] as number;
+    const p1 = cell[1] as number;
+    const p2 = cell[2] as number;
+    const p3 = cell[3] as number;
+    const p4 = cell[4] as number;
+    const p5 = cell[5] as number;
+    const p6 = cell[6] as number;
+    const p7 = cell[7] as number;
+    const q0 = cell[8] as number;
+    const q1 = cell[9] as number;
+    const q2 = cell[10] as number;
+    const q3 = cell[11] as number;
+    const q4 = cell[12] as number;
+    const q5 = cell[13] as number;
+    const q6 = cell[14] as number;
+    const q7 = cell[15] as number;
+    const r0 = cell[16] as number;
+    const r1 = cell[17] as number;
+    const r2 = cell[18] as number;
+    const r3 = cell[19] as number;
+    const r4 = cell[20] as number;
+    const r5 = cell[21] as number;
+    const r6 = cell[22] as number;
+    const r7 = cell[23] as number;
+    const shine = cell[CELL.shine] as number;
+    const heat = cell[CELL.heat] as number;
+    const hx = cell[CELL.heart] as number;
+    const hy = cell[CELL.heart + 1] as number;
+    const hz = cell[CELL.heart + 2] as number;
+    const inside = cell[CELL.inside] as number;
+    const holds = cell[HOLDING] as number;
+    const cx = cell[COPY] as number;
+    const cy = cell[COPY + 1] as number;
+    const cz = cell[COPY + 2] as number;
     for (let c = 0; c < nc; c++)
       for (let b = 0; b < nb; b++) {
         const w = (c + jw) / nc;
@@ -291,148 +325,183 @@ export function* lightMatter(
           const distance = z + cz;
           if (distance < near) continue;
           const scale = focal / distance;
-          (levels[softness - (level ? 1 : (finer[ripple] as number))] as Level).add(
-            middle[0] + (x + cx) * scale,
-            middle[1] + (y + cy) * scale,
+          (levels[softness - (level > 0 ? 1 : (finer[ripple] as number))] as Level).add(
+            mx + (x + cx) * scale,
+            my + (y + cy) * scale,
             lit / (distance * distance),
             heat,
           );
         }
       }
   };
-  const light = (start: number, end: number) => {
-    for (let i = start; i < end; i++) {
+  /** How long the four sides of the cell that run one way are, about, seen from the eye. `a`
+   * and `b` are what the other two ways do to such a side, and `ab` both together. */
+  const long = (side: number, a: number, b: number, ab: number) => {
+    let sum = 0;
+    for (let from = 0; from < 24; from += 8) {
+      const one = cell[from + side] as number;
+      const two = one + (cell[from + a] as number);
+      const three = one + (cell[from + b] as number);
+      const four = two + three - one + (cell[from + ab] as number);
+      sum +=
+        (Math.abs(one) + Math.abs(two) + Math.abs(three) + Math.abs(four)) *
+        (from === CELL.away ? 0.12 : 1);
+    }
+    return sum / 4.6;
+  };
+  /** Lights the cells `step` parcels wide that begin in a row of parcels and lie so far off. */
+  const light = (row: number, step: number, from: number, to: number, copies: Float64Array) => {
+    const end = GRID - step;
+    const wy = (row & (GRID - 1)) === end;
+    const wz = row >> SHIFT === end;
+    const [nextX, nextY, nextZ] = [step, step * GRID, step * GRID ** 2];
+    for (let i = row * GRID; i < (row + 1) * GRID; i += step) {
       // Where this parcel is from the eye, in the copy of the cube nearest it.
-      let dx = (at[i * 3] as number) - px;
-      let dy = (at[i * 3 + 1] as number) - py;
-      let dz = (at[i * 3 + 2] as number) - pz;
-      dx -= SIZE * Math.round(dx / SIZE);
-      dy -= SIZE * Math.round(dy / SIZE);
-      dz -= SIZE * Math.round(dz / SIZE);
-      const sx = dx * rx + dy * ry + dz * rz;
-      const sy = -(dx * ux + dy * uy + dz * uz);
-      const sz = dx * ax + dy * ay + dz * az;
+      const hither = i * 3;
+      const tx = -SIZE * Math.round(((at[hither] as number) - px) / SIZE) - px;
+      const ty = -SIZE * Math.round(((at[hither + 1] as number) - py) / SIZE) - py;
+      const tz = -SIZE * Math.round(((at[hither + 2] as number) - pz) / SIZE) - pz;
+      const mr = tx * rx + ty * ry + tz * rz;
+      const md = -(tx * ux + ty * uy + tz * uz);
+      const ma = tx * ax + ty * ay + tz * az;
+      const sx = (seen[hither] as number) + mr;
+      const sy = (seen[hither + 1] as number) + md;
+      const sz = (seen[hither + 2] as number) + ma;
       let known = false;
       let shines = 0;
-      let heat = 0;
       let gathered = 0;
-      let inside = 0;
       let firm = 0;
-      let hx = 0;
-      let hy = 0;
-      let hz = 0;
+      let la = 0;
+      let lb = 0;
+      let lc = 0;
       for (let copy = 0; copy < copies.length; copy += 3) {
         const depth = sz + (copies[copy + 2] as number);
-        if (depth < near || depth > last) continue;
+        if (!(depth >= from && depth <= to)) continue;
         const aside = sx + (copies[copy] as number);
-        if (aside > depth * wide + ROOM || -aside > depth * wide + ROOM) continue;
+        if (Math.abs(aside) > depth * wide + ROOM) continue;
         const below = sy + (copies[copy + 1] as number);
-        if (below > depth * high + ROOM || -below > depth * high + ROOM) continue;
+        if (Math.abs(below) > depth * high + ROOM) continue;
         if (!known) {
           known = true;
-          const x = i & (GRID - 1);
-          const y = Math.floor(i / GRID) & (GRID - 1);
-          const z = Math.floor(i / GRID ** 2);
-          const jx = dx - (at[i * 3] as number);
-          const jy = dy - (at[i * 3 + 1] as number);
-          const jz = dz - (at[i * 3 + 2] as number);
           let rho = 0;
           let well = 0;
           let hot = 0;
+          let hit = 0;
+          // The cube comes round, so past its last parcel is its first again.
+          const wx = (i & (GRID - 1)) === end;
           for (let c = 0; c < 8; c++) {
-            const cx = (x + (c & 1)) & (GRID - 1);
-            const cy = (y + ((c >> 1) & 1)) & (GRID - 1);
-            const cz = (z + (c >> 2)) & (GRID - 1);
-            const j = (cz * GRID + cy) * GRID + cx;
-            const qx = (at[j * 3] as number) + jx + (cx < x ? SIZE : 0);
-            const qy = (at[j * 3 + 1] as number) + jy + (cy < y ? SIZE : 0);
-            const qz = (at[j * 3 + 2] as number) + jz + (cz < z ? SIZE : 0);
-            across[c] = qx * rx + qy * ry + qz * rz;
-            down[c] = -(qx * ux + qy * uy + qz * uz);
-            away[c] = qx * ax + qy * ay + qz * az;
+            let j = i;
+            let ox = mr;
+            let oy = md;
+            let oz = ma;
+            if (c & 1) {
+              j += wx ? nextX - GRID : nextX;
+              if (wx) {
+                ox += SIZE * rx;
+                oy -= SIZE * ux;
+                oz += SIZE * ax;
+              }
+            }
+            if (c & 2) {
+              j += wy ? nextY - GRID ** 2 : nextY;
+              if (wy) {
+                ox += SIZE * ry;
+                oy -= SIZE * uy;
+                oz += SIZE * ay;
+              }
+            }
+            if (c & 4) {
+              j += wz ? nextZ - PARCELS : nextZ;
+              if (wz) {
+                ox += SIZE * rz;
+                oy -= SIZE * uz;
+                oz += SIZE * az;
+              }
+            }
+            cell[c] = (seen[j * 3] as number) + ox;
+            cell[CELL.down + c] = (seen[j * 3 + 1] as number) + oy;
+            cell[CELL.away + c] = (seen[j * 3 + 2] as number) + oz;
             rho += dense[j] as number;
             well += deep[j] as number;
             hot += halos.hot[j] as number;
+            if (struck) hit += (struck[j] as number) / 8;
           }
+          for (let from = 0; from < 24; from += 8) unfold(cell, from);
+          la = long(1, 3, 5, 7);
+          lb = long(2, 3, 6, 7);
+          lc = long(4, 5, 6, 7);
           // Warm where it has fallen into a thread, and hottest about a cluster.
-          heat = 0.52 * smooth(...WARMS, well / 8) + 0.48 * (hot / 8);
-          for (let axis = 0; axis < 3; axis++) {
-            const step = 1 << axis;
-            let long = 0;
-            for (let c = 0; c < 8; c++) {
-              if (c & step) continue;
-              long +=
-                Math.abs((across[c + step] as number) - (across[c] as number)) +
-                Math.abs((down[c + step] as number) - (down[c] as number)) +
-                Math.abs((away[c + step] as number) - (away[c] as number)) * 0.12;
-            }
-            sides[axis] = long / 4.6;
-          }
-          for (const side of [across, down, away]) unfold(side);
+          const usual = 0.52 * smooth(WARMS[0], WARMS[1], well / 8) + 0.48 * (hot / 8);
+          const heat = usual + (1 - usual) * (1 - 1 / (1 + hit * HEATS));
           // The thickest gas is no brighter for it: there, galaxies take over.
           const thick = rho / 8;
           // What passes close by shines evenly, or its clumps would blind the eye.
           gathered =
             (smooth(0.3, 0.6, grown) * (1 - 0.6 * heat) * smooth(0.6, 2.4, thick)) /
             2 ** (Math.max(0, thick - 2.6) * 0.75);
-          shines = 2 ** ((thick < 3 ? thick : 3 + (thick - 3) * 0.35) * GATHERS) * SPACING ** 3;
+          shines =
+            2 ** ((thick < 3 ? thick : 3 + (thick - 3) * 0.35) * GATHERS) *
+            (SPACING * step) ** 3 *
+            (1 + hit);
           const halo = halos.all[halos.of[i] as number];
+          cell[CELL.heat] = heat;
+          cell[CELL.inside] = 0;
           if (halo) {
-            const kx = nearer(halo.at[0] - (at[i * 3] as number)) + dx;
-            const ky = nearer(halo.at[1] - (at[i * 3 + 1] as number)) + dy;
-            const kz = nearer(halo.at[2] - (at[i * 3 + 2] as number)) + dz;
-            hx = kx * rx + ky * ry + kz * rz;
-            hy = -(kx * ux + ky * uy + kz * uz);
-            hz = kx * ax + ky * ay + kz * az;
-            inside = FALLS / halo.reach ** 2;
+            const kx = nearer(halo.at[0] - (at[hither] as number)) + (at[hither] as number) + tx;
+            const ky =
+              nearer(halo.at[1] - (at[hither + 1] as number)) + (at[hither + 1] as number) + ty;
+            const kz =
+              nearer(halo.at[2] - (at[hither + 2] as number)) + (at[hither + 2] as number) + tz;
+            cell[CELL.heart] = kx * rx + ky * ry + kz * rz;
+            cell[CELL.heart + 1] = -(kx * ux + ky * uy + kz * uz);
+            cell[CELL.heart + 2] = kx * ax + ky * ay + kz * az;
+            cell[CELL.inside] = FALLS / halo.reach ** 2;
             firm = halo.firm;
           }
         }
-        // What is near is out of focus, and what is far beyond counts for little.
-        const blurs = 1 - smooth(7, 15, depth);
-        const zoom = focal / depth / (apart * (2.6 - 1.6 * eye.keen(depth) + 1.2 * blurs));
-        const fill = (axis: number) =>
-          Math.max(1, Math.min(FINEST, Math.ceil((sides[axis] as number) * zoom)));
-        const [na, nb, nc] = [fill(0), fill(1), fill(2)];
-        const shine = (shines * eye.dims(depth, gathered) * focal * focal) / (na * nb * nc);
-        if (shine <= 0) continue;
-        const holds = firm * (1 - blurs);
-        const gap = Math.max(
-          (sides[0] as number) / na,
-          (sides[1] as number) / nb,
-          (sides[2] as number) / nc,
-          0.05,
-        );
-        const doublings =
-          Math.log2(((gap * focal) / depth) * soft * (1 + 0.35 * blurs)) + ((i * 0.618034) % 1);
-        const softness = 5 + Math.max(-1, Math.min(4, Math.floor(doublings)));
-        strew(
-          i,
-          { heat, inside, hx, hy, hz },
-          {
-            na,
-            nb,
-            nc,
-            shine,
-            holds,
-            softness,
-            level: blurs > 0,
-            cx: copies[copy] as number,
-            cy: copies[copy + 1] as number,
-            cz: copies[copy + 2] as number,
-          },
-        );
+        const d = (depth * DEPTHS) | 0;
+        const through = thin[d] as number;
+        const lets = Math.max(through, gathered * (thickly[d] as number));
+        if (lets <= 0) continue;
+        const zoom = filled[d] as number;
+        const na = Math.max(1, Math.min(FINEST, Math.ceil(la * zoom)));
+        const nb = Math.max(1, Math.min(FINEST, Math.ceil(lb * zoom)));
+        const nc = Math.max(1, Math.min(FINEST, Math.ceil(lc * zoom)));
+        const blurs = blurred[d] as number;
+        const gap = Math.max(la / na, lb / nb, lc / nc, 0.05);
+        const doublings = Math.log2(gap * (softly[d] as number)) + ((i * 0.618034) % 1);
+        cell[CELL.shine] = (shines * lets) / (na * nb * nc);
+        cell[HOLDING] = firm * (1 - blurs);
+        cell[COPY] = copies[copy] as number;
+        cell[COPY + 1] = copies[copy + 1] as number;
+        cell[COPY + 2] = copies[copy + 2] as number;
+        strew(i, na, nb, nc, 5 + Math.max(-1, Math.min(4, Math.floor(doublings))), blurs);
       }
     }
   };
-  for (let start = 0; start < PARCELS; start += LIT) {
-    light(start, start + LIT);
-    yield;
+  /** Lights all cells `step` parcels wide that lie so far off. */
+  function* sweep(step: number, from: number, to: number): Steps<void> {
+    const reach = (SIZE / 2) * (Math.abs(ax) + Math.abs(ay) + Math.abs(az));
+    const copies = Float64Array.from(
+      eye.copies
+        .map((way) => [dot(way, right), -dot(way, up), dot(way, ahead)] as const)
+        .filter(([, , depth]) => depth - reach <= to && depth + reach >= from)
+        .flat(),
+    );
+    for (let z = 0; z < GRID; z += step)
+      for (let y = 0; y < GRID; y += step) {
+        light(z * GRID + y, step, from, to, copies);
+        if ((y / step) % ROWS === 0) yield;
+      }
   }
+  const narrow = Math.min(last, (SPACING * focal) / NARROW);
+  yield* sweep(1, near, narrow);
+  if (narrow < last) yield* sweep(2, narrow, last);
 }
-/** Turns one coordinate of a cell's corners into what it is at the first of them and what
- * each side, and each two and three together, add to it. */
-function unfold(of: Float64Array) {
-  for (const side of [1, 2, 4])
-    for (let c = 0; c < 8; c++) if (c & side) of[c] = (of[c] as number) - (of[c - side] as number);
+/** Turns one coordinate of a cell's corners, kept from a place on, into what it is at the
+ * first of them and what each side, and each two and three together, add to it. */
+function unfold(of: Float64Array, from: number) {
+  for (let side = 1; side < 8; side *= 2)
+    for (let c = 7; c > 0; c--)
+      if (c & side) of[from + c] = (of[from + c] as number) - (of[from + c - side] as number);
 }

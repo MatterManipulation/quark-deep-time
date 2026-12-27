@@ -1,4 +1,5 @@
 import type { Way } from "./cosmicweb-eye.ts";
+import type { Shock } from "./cosmicweb-meeting.ts";
 import { smooth } from "./scene-noise.ts";
 
 /** A moment of the day: what the universe is like at an hour, and where it is seen from. */
@@ -19,23 +20,26 @@ export const HOME: Way = [0, 24.5, -14.5];
 const before = (far: number): Way => [0, HOME[1] * (1 + far / 28.5), HOME[2] * (1 + far / 28.5)];
 
 /** The day tells 13.8 billion years and a future, but not evenly: the first billion lasts
- * until the morning, and today comes in the evening. */
+ * until the morning, and today comes at half past three. The two great clusters that have
+ * drawn nearer all day fall through each other at five, some five billion years on, and the
+ * evening hardly moves. */
 const KEYS: readonly Key[] = [
   { hour: 0, grown: 0.02, from: [-50, -6, 16], to: [0, 0, 0], roll: 0.1, zoom: 0.9 },
   { hour: 3, grown: 0.105, from: [-49, -4, 15], to: [0, 0, 0], roll: 0.1, zoom: 0.9 },
   { hour: 6, grown: 0.155, from: [-46, 0, 12], to: [0, 0, 0], roll: 0.06, zoom: 0.9 },
   { hour: 8, grown: 0.24, from: [-42, 2, 9], to: [0, 0, 0], roll: 0.03, zoom: 0.9 },
-  { hour: 10, grown: 0.4, from: [-37, 1, 7], to: [0, 1, -1], roll: 0, zoom: 0.9 },
-  { hour: 12, grown: 0.54, from: [-29, 1, 3], to: [0, 1, -1], roll: -0.02, zoom: 0.9 },
-  { hour: 14, grown: 0.7, from: [-23, 6, 0], to: [0, 1, -1], roll: -0.04, zoom: 0.9 },
-  { hour: 15.5, grown: 0.84, from: [-16.5, 17.5, -5.5], to: [0, 0, 0], roll: -0.06, zoom: 0.9 },
-  { hour: 16.9, grown: 0.94, from: [-5, 25, -9.6], to: [0, 0, 0], roll: -0.06, zoom: 0.9 },
-  { hour: 17.9, grown: 0.98, from: before(2.6), to: [0, 0, 0], roll: -0.05, zoom: 0.9 },
-  { hour: 18.5, grown: 1, from: before(0.55), to: [0, 0, 0], roll: -0.04, zoom: 0.9 },
-  { hour: 19, grown: 1.01, from: before(0.1), to: [0, 0, 0], roll: -0.03, zoom: 0.9 },
-  { hour: 19.7, grown: 1.03, from: before(0.02), to: [0, 0, 0], roll: -0.02, zoom: 0.9 },
-  { hour: 22, grown: 1.07, from: HOME, to: [0, 0, 0], roll: 0, zoom: 1 },
-  { hour: 24, grown: 1.18, from: before(-0.02), to: [0, 0, 0], roll: 0.02, zoom: 1.7 },
+  { hour: 10, grown: 0.42, from: [-37, 1, 7], to: [0, 1, -1], roll: 0, zoom: 0.9 },
+  { hour: 12, grown: 0.6, from: [-29, 1, 3], to: [0, 1, -1], roll: -0.02, zoom: 0.9 },
+  { hour: 14, grown: 0.82, from: [-23, 6, 0], to: [0, 1, -1], roll: -0.04, zoom: 0.9 },
+  { hour: 15.5, grown: 1, from: [-16.5, 17.5, -5.5], to: [0, 0, 0], roll: -0.06, zoom: 0.92 },
+  { hour: 16.3, grown: 1.095, from: [-9.5, 22.4, -8], to: [-0.7, 0, 0.5], roll: -0.06, zoom: 1 },
+  { hour: 17, grown: 1.18, from: [-4.6, 25.1, -9.8], to: [-1, 0, 0.7], roll: -0.06, zoom: 1.06 },
+  { hour: 17.9, grown: 1.202, from: before(2.6), to: [-0.8, 0, 0.6], roll: -0.05, zoom: 1.02 },
+  { hour: 18.5, grown: 1.206, from: before(0.55), to: [-0.5, 0, 0.4], roll: -0.04, zoom: 0.96 },
+  { hour: 19, grown: 1.208, from: before(0.1), to: [-0.3, 0, 0.2], roll: -0.03, zoom: 0.93 },
+  { hour: 19.7, grown: 1.21, from: before(0.02), to: [0, 0, 0], roll: -0.02, zoom: 0.92 },
+  { hour: 22, grown: 1.214, from: HOME, to: [0, 0, 0], roll: 0, zoom: 1 },
+  { hour: 24, grown: 1.219, from: before(-0.02), to: [0, 0, 0], roll: 0.02, zoom: 1.7 },
 ];
 
 /** A value that runs through the keys without a corner. */
@@ -80,6 +84,8 @@ export interface Moment {
   young: number;
   /** How much brighter the picture is taken, while the web is thin. */
   lifted: number;
+  /** The gas that is struck as the two clusters meet. */
+  shock: Shock;
 }
 
 export function momentAt(hour: number): Moment {
@@ -105,5 +111,10 @@ export function momentAt(hour: number): Moment {
     young: 1 - smooth(3, 9, hour),
     lifted: 1 + 0.3 * (1 - smooth(11, 14, hour)),
     shines: smooth(1.2, 3.8, hour) * fades,
+    shock: {
+      // What is seen is how many times brighter it gets, so it starts from next to nothing.
+      much: smooth(16.4, 17.05, hour) ** 2.5 * (1 - smooth(17.15, 19, hour)) ** 2,
+      out: 0.3 + 1.7 * Math.max(0, hour - 16.6),
+    },
   };
 }

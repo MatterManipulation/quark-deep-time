@@ -5,11 +5,12 @@ import { eyeOf, type Way } from "./cosmicweb-eye.ts";
 import { clearingsOf, type Fog, fogOf } from "./cosmicweb-fog.ts";
 import { galaxiesOf, lightGalaxies } from "./cosmicweb-galaxies.ts";
 import { glowOf } from "./cosmicweb-glow.ts";
-import { GRID, historyOf, SIZE } from "./cosmicweb-gravity.ts";
+import { GRAVITY, GRID, historyOf, SIZE } from "./cosmicweb-gravity.ts";
 import { type Halos, halosOf } from "./cosmicweb-halos.ts";
 import { inksOf, starTone, tonesOf } from "./cosmicweb-inks.ts";
 import { type Living, lifeOf, type Point, type Turning } from "./cosmicweb-life.ts";
 import { emptyMatter, fineOf, lightMatter, matterAt } from "./cosmicweb-matter.ts";
+import { heartsOf, struckBy } from "./cosmicweb-meeting.ts";
 import { lightClose, lightNeighbours, platesOf } from "./cosmicweb-near.ts";
 import { ripplesOf } from "./cosmicweb-ripples.ts";
 import { firstLightOf, type Sky } from "./cosmicweb-sky.ts";
@@ -27,7 +28,6 @@ const CLUSTER: Way = [48.5, 26.6, 41.5];
  * when an hour first needs it. */
 const universe = (() => {
   const ripples = keep(() => ripplesOf(wavesOf(GRID), GRID, SIZE, SEED));
-  const history = historyOf(ripples);
   const parts = {
     galaxies: keep(function* () {
       return yield* galaxiesOf((yield* ripples.steps()).dense, SEED);
@@ -35,26 +35,39 @@ const universe = (() => {
     clears: keep(function* () {
       return yield* clearingsOf((yield* ripples.steps()).dense);
     }),
-    fine: keep(() => fineOf(SEED + 1)),
+    wisps: keep(() => fineOf(SEED + 1)),
     sky: keep(firstLightOf),
+  };
+  /** Matter's history by a gravity so fine. */
+  const drawn = (cells: number) => {
+    const history = historyOf(ripples, cells);
+    return {
+      history,
+      /** All that no hour has needed yet, but the clock may leap to. */
+      rest: keep(function* () {
+        yield* history.until(Number.POSITIVE_INFINITY);
+        for (const part of Object.values(parts)) yield* part.steps();
+      }),
+    };
   };
   return {
     ...parts,
-    history,
     plates: platesOf(),
-    /** All that no hour has needed yet, but the clock may leap to. */
-    rest: keep(function* () {
-      yield* history.until(Number.POSITIVE_INFINITY);
-      for (const part of Object.values(parts)) yield* part.steps();
-    }),
+    fine: drawn(GRAVITY.fine),
+    coarse: drawn(GRAVITY.coarse),
   };
 })();
 
-/** A new picture is painted every so many ticks, 48 seconds, or once it is gathered. */
-const ROUND = 384;
+/** A new picture is painted every so many ticks, 48 seconds, on a stage of so many pixels a
+ * side, or once it is gathered. On a smaller one all moves by fewer pixels, so that each
+ * picture lasts longer, by so many times at most. */
+const [ROUND, SIDE, LONGER] = [384, 700, 4] as const;
+/** How many ticks an hour has. */
+const HOUR = 28_800;
 /** How many milliseconds of gathering go into a tick, and into a step of the first picture. */
 const WORKS = { tick: 3, first: 8 } as const;
-/** The clock has jumped when so many ticks are missing, or the picture is so many hours old. */
+/** The clock has jumped when so many ticks are missing, or when it is so many hours from what
+ * the ticks since the picture tell. */
 const LEAP = { hours: 0.06, ticks: 80 } as const;
 /** How many hours lie between two, the shorter way round the clock. */
 const apart = (a: number, b: number) => Math.abs(((a - b + 36) % 24) - 12);
@@ -73,8 +86,9 @@ const shoulder = (much: number) =>
 
 /** The cosmic web from within, one day the whole life of the universe: its first light at
  * midnight, the first stars before the morning, the web drawing itself together through the
- * day, today in the evening and the far future late at night. Matter and galaxies move as
- * gravity moved them in a simulation made on the spot (`cosmicweb-gravity.ts`). */
+ * day, today in the afternoon, two great clusters falling through each other at five, and
+ * a quiet far future in the evening. Matter and galaxies move as gravity moved them in a
+ * simulation made on the spot (`cosmicweb-gravity.ts`). */
 export function createCosmicWeb(
   palette: ThemePalette,
   width: number,
@@ -83,6 +97,8 @@ export function createCosmicWeb(
   hourAt: (tick: number) => number,
 ): Scene {
   const size = width * height;
+  const { history, rest: unneeded } = small ? universe.coarse : universe.fine;
+  const round = Math.round(ROUND * Math.min(LONGER, Math.max(1, SIDE / Math.sqrt(size))));
   const data = new Uint8ClampedArray(size * 4);
   const words = new Uint32Array(data.buffer);
   const ink = inksOf(palette, small);
@@ -159,10 +175,19 @@ export function createCosmicWeb(
     const fog = now.fogs > 0 ? yield* fogs.steps() : undefined;
     if (fog) yield* fog.march(eye, now.cleared, rough);
     if (now.shines > 0) {
-      const { history, plates } = universe;
+      const { plates } = universe;
       yield* matterAt(yield* history.until(now.grown), now.grown, matter);
-      halos = yield* halosOf(matter.at);
-      yield* lightMatter(matter, halos, yield* universe.fine.steps(), now.grown, eye, rough, gas);
+      halos = yield* halosOf(matter.at, heartsOf(matter.at));
+      yield* lightMatter(
+        matter,
+        halos,
+        yield* struckBy(now.shock, matter.at),
+        yield* universe.wisps.steps(),
+        now.grown,
+        eye,
+        rough,
+        gas,
+      );
       yield* gas.gather();
       const close = yield* lightGalaxies(
         yield* universe.galaxies.steps(),
@@ -199,7 +224,7 @@ export function createCosmicWeb(
       const grain = yield* grainOf(lit, width, height, takes);
       const embers = embersOf(lit, width, height, EMBERS.old + EMBERS.young * now.young);
       yield;
-      const moments = halos && (yield* universe.history.until(now.grown));
+      const moments = halos && (yield* history.until(now.grown));
       const streams =
         halos && moments
           ? yield* streamsOf(moments, matter, halos, now.grown, eye, lit, grain)
@@ -234,7 +259,9 @@ export function createCosmicWeb(
   /** The last tick a picture was asked for. */
   let last = 0;
   /** The next picture on its way. */
-  let next: { steps: Steps<void>; hour: number; ready: boolean } | undefined;
+  let next: { steps: Steps<void>; hour: number; tick: number; ready: boolean } | undefined;
+  /** The tick the picture that is seen was gathered for. */
+  let meant = 0;
   /** When the picture that is seen was put up. */
   let begun = 0;
   /** Takes steps for so many milliseconds, and says whether that was the last of them. */
@@ -243,18 +270,23 @@ export function createCosmicWeb(
     while (performance.now() < until) if (steps.next().done) return true;
     return false;
   };
-  /** Goes on with the next picture for so many milliseconds, and says whether it is done. */
-  const work = (hour: number, most: number, rough = false): boolean => {
-    next ??= { steps: gather(hour, rough), hour, ready: false };
+  /** Goes on with the next picture, for a tick, for so many milliseconds, and says whether it
+   * is done. */
+  const work = (tick: number, most: number, rough = false): boolean => {
+    if (!next) {
+      const hour = hourAt(tick);
+      next = { steps: gather(hour, rough), hour, tick, ready: false };
+    }
     next.ready ||= go(next.steps, most);
     return next.ready;
   };
   /** What no hour has needed yet is made while there is nothing else to do. */
-  const rest = universe.rest.steps();
+  const rest = unneeded.steps();
   /** Puts the next picture up: painted whole, or bit by bit from here on. */
   const turn = (tick: number, whole: boolean, still = false) => {
     const sudden = whole || seen === undefined;
     seen = next?.hour;
+    meant = next?.tick ?? tick;
     next = undefined;
     [shown, coming] = [coming, shown];
     if (living) life.renew(living, tick, sudden);
@@ -267,7 +299,7 @@ export function createCosmicWeb(
     pixels: { width, height, data },
     prepare(tick) {
       if (seen === undefined) {
-        if (work(hourAt(tick), WORKS.first)) {
+        if (work(tick, WORKS.first)) {
           turn(tick, false);
           last = tick;
         }
@@ -281,14 +313,16 @@ export function createCosmicWeb(
     draw(tick, still = false) {
       const hour = hourAt(tick);
       const leapt = !still && Math.abs(tick - last) > LEAP.ticks;
+      // A machine that is late with a picture goes on with the one it has.
+      const late = still ? 0 : Math.max(0, tick - meant) / HOUR;
       last = tick;
-      if (seen === undefined || leapt || apart(hour, seen) > LEAP.hours) {
+      if (seen === undefined || leapt || apart(hour, seen) > LEAP.hours + late) {
         if (next && apart(next.hour, hour) > LEAP.hours) next = undefined;
         const rough = seen !== undefined && !still;
-        while (!work(hour, Number.POSITIVE_INFINITY, rough));
+        while (!work(tick, Number.POSITIVE_INFINITY, rough));
         turn(tick, true, still);
         // A rough picture gives way to a fine one as soon as that is ready.
-        if (rough) begun = tick - ROUND;
+        if (rough) begun = tick - round;
         return true;
       }
       if (still) {
@@ -304,8 +338,8 @@ export function createCosmicWeb(
           rousing = undefined;
           if (living) life.renew(living, tick, false);
         }
-      } else if (work(hour, WORKS.tick)) {
-        if (tick - begun >= ROUND) turn(tick, false);
+      } else if (work(Math.max(tick, begun + round), WORKS.tick)) {
+        if (tick - begun >= round) turn(tick, false);
         else go(rest, WORKS.tick);
       }
       life.stir(tick);
