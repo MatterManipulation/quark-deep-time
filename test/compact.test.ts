@@ -18,7 +18,7 @@ const phone = (pixel: number) => ({
 });
 const STARTED = new Date(2026, 10, 21, 9).getTime();
 
-type Art = { pixels: { data: Uint8ClampedArray }; draw(tick: number): unknown };
+type Art = { pixels: { data: Uint8ClampedArray }; draw(tick: number, whole?: boolean): unknown };
 
 /** The pixels that differ between an art drawn compact and not, at its
  * first step, and whether each lies within the caption's lines (with the
@@ -27,8 +27,8 @@ function compared(make: (compact: boolean) => Art, label: string, pixel: number,
   const { width, tickMs } = phone(pixel);
   const [plain, compact] = [make(false), make(true)];
   const tick = STARTED / tickMs;
-  plain.draw(tick);
-  compact.draw(tick);
+  plain.draw(tick, true);
+  compact.draw(tick, true);
   const lines = captionLines(label, width, width, pixel);
   const near = (x: number, y: number) =>
     lines.some(

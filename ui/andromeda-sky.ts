@@ -14,6 +14,8 @@ export const CROSS = [
 ] as const;
 /** The rows of art pixels at the top with no bright star. */
 const QUIET = 14;
+/** The faintest star that is ever seen to glint. */
+const FAINT = 0.12;
 /** What lies all round: the night's own glow, the thin gas of our galaxy before
  * Andromeda, and the stars. */
 export interface Sky {
@@ -31,8 +33,11 @@ export interface Sky {
    * for one to show at each pixel, 0–1, or 1–2 for those it gathers later (9
    * where none ever does). */
   born: Float32Array;
-  /** The brightest of them, which twinkle. */
+  /** The brightest of them, which breathe. */
   bright: { x: number; y: number }[];
+  /** Those bright enough to glint now and then: how bright, and how soon each is
+   * left behind, as in `stars`. */
+  glints: { x: number; y: number; shine: number; when: number }[];
 }
 
 export function makeSky(width: number, height: number, stage: Stage, light: Light): Sky {
@@ -71,6 +76,7 @@ export function makeSky(width: number, height: number, stage: Stage, light: Ligh
     }
   const stars: Sky["stars"] = new Map();
   const bright: Sky["bright"] = [];
+  const glints: Sky["glints"] = [];
   const next = seeded(0x5e11a);
   const { star, hot, cool } = light.kinds;
   for (let n = Math.round(count / 5); n > 0; n--) {
@@ -94,6 +100,13 @@ export function makeSky(width: number, height: number, stage: Stage, light: Ligh
       stars.set(py * width + px, [own[0] * by, own[1] * by, own[2] * by, shine > 0.5 ? 1 : when]);
     };
     put(0, 0, shine);
+    if (shine > FAINT)
+      glints.push({
+        x: Math.floor(x),
+        y: Math.floor(y),
+        shine,
+        when: shine > 0.5 ? 1 : when,
+      });
     if (shine < 1.1) continue;
     bright.push({ x: Math.floor(x), y: Math.floor(y) });
     for (const [dx, dy] of CROSS) put(dx, dy, (shine - 0.8) * 0.3);
@@ -122,6 +135,7 @@ export function makeSky(width: number, height: number, stage: Stage, light: Ligh
     mist,
     stars,
     bright,
+    glints,
     born,
     far: new Map(),
   };

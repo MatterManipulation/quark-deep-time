@@ -1,12 +1,12 @@
 import type { ThemePalette } from "@matter/sdk/window";
 import { pixelArt } from "@matter/ui";
 import { framer } from "./andromeda-frame.ts";
+import { createLife } from "./andromeda-life.ts";
 import { lightOf } from "./andromeda-light.ts";
 import { collisionLabel, collisionTime } from "./andromeda-model.ts";
 import { CROSS } from "./andromeda-sky.ts";
 import { finish } from "./andromeda-tide.ts";
 import { captionLines, paintText } from "./glyphs.ts";
-import { smooth } from "./noise.ts";
 import { stageOf } from "./stage.ts";
 
 const { hash, mix, pack, rgb } = pixelArt;
@@ -22,9 +22,6 @@ const ROUND = 128;
 const [FIRST, HASTE, USUAL] = [1000, 30, 16] as const;
 /** A jump of the clock this long, in billions of years, is made up in haste. */
 const LEAP = 0.05;
-/** How often a star flares and dies somewhere newborn stars are many, and how
- * long it is seen, in ticks. */
-const FLARE = { every: 320, lasts: 260 } as const;
 /** How far round the time's words the sky is dimmed for them, in art pixels. */
 export const SHADE = 14;
 /** How far from the stage's ground, of 255, the sky behind them may be: less on
@@ -63,7 +60,7 @@ export function createAndromeda(scene: {
   const data = new Uint8ClampedArray(count * 4);
   const words = new Uint32Array(data.buffer);
   const light = lightOf(palette, stage.small);
-  const { sky, clear, nurseries, paint } = framer(width, height, stage, light);
+  const { sky, clear, lights, paint } = framer(width, height, stage, light);
   /** The sky as it has come up so far, without what moves on it; the next one,
    * whole; and the one being worked out. */
   const base = new Uint32Array(count);
@@ -75,22 +72,27 @@ export function createAndromeda(scene: {
   let [aim, parts, usual] = [Number.NaN, 0, ROUND];
   /** Whether the clock has jumped and the work is to catch up. */
   let behind = false;
+  /** Whether it did, as when the computer wakes, and not the day that began again. */
+  let jumped = false;
+  let last = Number.NaN;
   /** How many places of the ready sky's tiles have come up. */
   let up = ROUND;
   /** Whether a whole sky has ever come up. */
   let shown = false;
-  /** The stars that twinkle and the places stars flare, as the ready sky has them. */
+  /** How much of each of the brightest stars shows in the ready sky. */
   let shine: number[] = [];
-  let births: [number, number][] = [];
+  const life = createLife(palette, width, height, stage.small, data);
 
   const settle = () => {
     [ready, making] = [making, ready];
     shine = sky.bright.map(({ x, y }) => clear(y * width + x));
-    births = nurseries();
+    // The first comes up at once, and so does one the clock has jumped to; at midnight
+    // the new day's comes up over the old one's as any other does.
+    const whole = jumped || !shown;
+    life.settle(ready, lights(), whole);
     [work, done, up] = [undefined, false, 0];
-    if (shown) return;
-    // The first comes up at once.
-    [shown, up] = [true, ROUND];
+    if (!whole) return;
+    [shown, jumped, up] = [true, false, ROUND];
     base.set(ready);
   };
   /** Mixes `color` into what shows at (`x`, `y`). */
@@ -108,26 +110,21 @@ export function createAndromeda(scene: {
   const spark = rgb(palette.mode === "dark" ? palette.bright_foreground : palette.background);
   const ground = rgb(palette.darker_background);
   const label = pack(rgb(mix(palette.foreground, palette.darker_background, 0.85)));
-  /** Stars that breathe, each at its own slow pace, and now and then one that flares. */
+  /** The brightest stars breathe, each at its own slow pace and never quite evenly,
+   * over everything else that is alive. */
   const stir = (tick: number) => {
+    life.stir(tick);
+    const now = (tick % 1e6) * Math.PI * 2;
     sky.bright.forEach(({ x, y }, star) => {
       const seen = shine[star] ?? 0;
       const pace = 40 + 60 * hash(star, 5);
-      const breath = 0.5 + 0.5 * Math.sin(((tick % 1e6) / pace + hash(star, 7)) * Math.PI * 2);
+      const breath =
+        0.5 +
+        0.3 * Math.sin(now / pace + 7 * hash(star, 7)) +
+        0.2 * Math.sin((now * 1.618) / pace + 7 * hash(star, 9));
       over(x, y, spark, 0.6 * seen * breath);
       for (const [dx, dy] of CROSS) over(x + dx, y + dy, spark, 0.16 * seen * breath);
     });
-    const turn = Math.floor(tick / FLARE.every);
-    const place = births[Math.floor(hash(turn % 1e6, 11) * births.length)];
-    if (!place) return;
-    const age = tick - turn * FLARE.every;
-    const bright = smooth(0, 24, age) * (1 - smooth(40, FLARE.lasts, age)) ** 2;
-    const [x, y] = [Math.floor(place[0]), Math.floor(place[1])];
-    over(x, y, spark, bright);
-    for (const [dx, dy] of CROSS) {
-      over(x + dx, y + dy, spark, 0.55 * bright);
-      over(x + 2 * dx, y + 2 * dy, spark, 0.22 * bright);
-    }
   };
   const bears = BEARS[palette.mode];
   /** Dims what is too bright for words in and round a box, softly at its edges, or
@@ -173,6 +170,8 @@ export function createAndromeda(scene: {
         const first = Number.isNaN(aim);
         const leapt = first || time < aim || time > aim + LEAP;
         behind ||= leapt;
+        jumped ||= leapt && Math.abs(tick - last) > ROUND;
+        last = tick;
         // A sky wanted for another time altogether is not finished first.
         if (leapt || !work) {
           [aim, parts, done] = [time, 0, false];

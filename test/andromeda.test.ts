@@ -248,7 +248,7 @@ test("from noon to midnight the new galaxy stays as bright as it was, and no two
 test("today's sky has its brightest glow at Andromeda's heart, mid-stage, and a quiet title row", () => {
   const started = new Date(2026, 9, 22, 9).getTime();
   const sky = createAndromeda({ palette: tokyoNight, ...STAGE, started });
-  sky.draw(Math.floor(started / TICK_MS));
+  sky.draw(Math.floor(started / TICK_MS), true);
   const { width, height, data } = sky.pixels;
   const brightness = (x: number, y: number) => {
     const at = (y * width + x) * 4;

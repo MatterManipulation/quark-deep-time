@@ -129,11 +129,16 @@ export const streamShows = (time: number) =>
 
 /** The dwarf at `time`: where its stars are, x, y and z of each; which of them it
  * still holds, and how large a share of them, 0–1; and its middle. */
-export function* dwarfAt(
-  time: number,
-): Generator<
+export function* dwarfAt(time: number): Generator<
   void,
-  { at: Float32Array; held: (star: number) => boolean; whole: number; middle: Vector }
+  {
+    at: Float32Array;
+    held: (star: number) => boolean;
+    whole: number;
+    middle: Vector;
+    /** Which way one of its stars goes, in kiloparsecs per billion years of its fall. */
+    going: (star: number) => Vector;
+  }
 > {
   const steps = Math.max(0, ((time - DWARF.from) * DWARF.pace) / STEP);
   const [step, on] = [Math.floor(steps), (steps % 1) * STEP];
@@ -164,6 +169,17 @@ export function* dwarfAt(
     at: seen,
     held: isHeld,
     whole: kept / loose.length,
+    going: (star) => {
+      const i = star * 3;
+      const [u, v, w] = isHeld(star)
+        ? [mu, mv, 0]
+        : [speed[i] as number, speed[i + 1] as number, speed[i + 2] as number];
+      return [
+        u * a[0] + v * b[0] + w * n[0],
+        u * a[1] + v * b[1] + w * n[1],
+        u * a[2] + v * b[2] + w * n[2],
+      ];
+    },
     middle: [cx * a[0] + cy * b[0], cx * a[1] + cy * b[1], cx * a[2] + cy * b[2]],
   };
 }

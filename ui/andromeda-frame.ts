@@ -1,7 +1,8 @@
 import { pixelArt } from "@matter/ui";
-import { type Disc, makeDisc } from "./andromeda-disc.ts";
+import { type Disc, type Knot, makeDisc, radiusAt } from "./andromeda-disc.ts";
 import { makeGlow } from "./andromeda-glow.ts";
 import { drawDust, type Lying } from "./andromeda-late.ts";
+import type { Course, Lights } from "./andromeda-life.ts";
 import type { Light } from "./andromeda-light.ts";
 import { expansion, sceneAt } from "./andromeda-model.ts";
 import {
@@ -36,7 +37,7 @@ import { type Place, RADIUS, viewAt } from "./andromeda-view.ts";
 import { smooth } from "./noise.ts";
 import { onStage, type Stage } from "./stage.ts";
 
-const { hash } = pixelArt;
+const { hash, seeded } = pixelArt;
 type Work<T> = Generator<void, T>;
 /** What a galaxy's disc turns once in, in billions of years: ten times slower
  * than it would, so nothing on the stage hurries. */
@@ -86,6 +87,10 @@ function born(galaxy: Galaxy): Stars {
 const GRAIN = 40;
 /** Of how many of the cold stars one is a whole cluster. */
 const CLUSTERS = 37;
+/** Of how many of the two galaxies' loose stars one may be followed on its way. */
+const FOLLOWED = 101;
+/** How many of our own near stars may be followed, and how many of the new galaxy's. */
+const [NEAR, OLD] = [160, 600] as const;
 const EVEN = { lane: 0, clump: 1, alight: 0 } as const;
 const see = (v: Vector, w: Vector) => v[0] * w[0] + v[1] * w[1] + v[2] * w[2];
 
@@ -98,6 +103,18 @@ export function framer(width: number, height: number, stage: Stage, light: Light
   let grown = 0;
   /** Newborn stars' places in this frame. */
   let nurseries: [number, number][] = [];
+  /** Stars on their way in this frame, and how much of our own sky and the halo's
+   * clusters it has. */
+  let courses: Course[] = [];
+  let [left, halo] = [0, 0];
+  const halos = Array.from(sky.born.keys()).filter((at) => (sky.born[at] as number) < 9);
+  /** Notes a star at (`x`, `y`) that goes the way `v` does, at `speed` of the fastest. */
+  const goes = (view: ReturnType<typeof viewAt>, x: number, y: number, v: Vector, speed = 1) => {
+    const size = Math.hypot(...v);
+    if (size === 0) return;
+    const [across, down] = seenBy(view, v);
+    courses.push({ x, y, goes: [(speed * across) / size, (speed * down) / size] });
+  };
 
   /** A round swarm of old stars at `place`, about a disc whose axes are `a` and `n`. */
   const swarmAt = (
@@ -196,6 +213,10 @@ export function framer(width: number, height: number, stage: Stage, light: Light
         if (px < 0 || py < 0 || px >= width || py >= height) continue;
         stars.add(py * width + px, own.weight[star] as number, star >= own.cold);
         if (star >= own.cold && star % CLUSTERS === 0) clusters.push([px, py, star]);
+        if (star % FOLLOWED === 0) {
+          const on = (k: number) => (b[i + k] as number) - (a[i + k] as number);
+          goes(view, px, py, [on(0), on(1), on(2)]);
+        }
         if (star % 24000 === 0) yield;
       }
     }
@@ -285,6 +306,19 @@ export function framer(width: number, height: number, stage: Stage, light: Light
           Math.min(1.5, (place.scale * stage.unit) / 11),
         ),
       );
+      // Some of its stars are seen to go round with it, a little ahead of its arms.
+      const { a: along, b: over } = lying;
+      for (let k = 0; k < andromeda.knots.length; k += 3) {
+        const { ring, turn } = andromeda.knots[k] as Knot;
+        const out = radiusAt(ring, reach) * lying.scale;
+        const angle = (turn + turned) * Math.PI * 2;
+        const [p, q] = [Math.cos(angle), Math.sin(angle)];
+        courses.push({
+          x: lying.x + out * (p * along[0] + q * over[0]),
+          y: lying.y + out * (p * along[1] + q * over[1]),
+          goes: [p * over[0] - q * along[0], p * over[1] - q * along[1]],
+        });
+      }
       yield;
     }
     const shown =
@@ -447,7 +481,7 @@ export function framer(width: number, height: number, stage: Stage, light: Light
   function* drawDwarf(time: number, view: ReturnType<typeof viewAt>, swarms: Swarm[]): Work<void> {
     const shows = streamShows(time);
     if (shows === 0) return;
-    const { at, held, whole, middle } = yield* dwarfAt(time);
+    const { at, held, whole, middle, going } = yield* dwarfAt(time);
     stars.clear();
     const { right, up, half } = view;
     const place = (i: number) => {
@@ -472,6 +506,7 @@ export function framer(width: number, height: number, stage: Stage, light: Light
       if (pixel < 0) continue;
       const bright = 0.05 + 0.3 * hash(star, 41) ** 4;
       plate.dwarf[pixel] = (plate.dwarf[pixel] as number) + shows * bright;
+      goes(view, pixel % width, Math.floor(pixel / width), going(star));
     }
     // What still holds together: a small round galaxy with a heart.
     if (whole > 0)
@@ -491,12 +526,55 @@ export function framer(width: number, height: number, stage: Stage, light: Light
     yield;
   }
 
+  /** Our own disc's nearest stars slip past the far ones, all one way; and in the new
+   * galaxy old stars go every way there is, as in any elliptical. */
+  const drift = (time: number, view: ReturnType<typeof viewAt>) => {
+    const spread = seeded(0xd21f7);
+    const ways = { ...stage, cx: 0, cy: 0, unit: 1 };
+    for (let n = 0; n < NEAR; n++) {
+      const [x, y, aside] = [spread() * width, spread() * height, spread() - 0.5];
+      courses.push({ x, y, goes: onStage(ways, 0.75, -0.3 - 0.5 * aside) });
+    }
+    const old = Math.round(OLD * smooth(5.8, 7.5, time));
+    for (let n = 0; n < old; n++) {
+      const [out, turn] = [(3 + 62 * spread() ** 1.7) / view.half, spread() * Math.PI * 2];
+      const [x, y] = onStage(stage, out * Math.cos(turn), 0.85 * out * Math.sin(turn));
+      const way = turn + Math.PI * (0.5 + Math.round(spread())) + 1.6 * (spread() - 0.5);
+      const speed = 0.4 + 0.6 * spread();
+      courses.push({ x, y, goes: [speed * Math.cos(way), -speed * Math.sin(way)] });
+    }
+  };
+
+  /** How much of a star at `pixel` shows through what is before it. */
+  const clear = (pixel: number) =>
+    1 / (1 + 2 * ((plate.old[pixel] as number) + (plate.young[pixel] as number)));
+
   return {
     sky,
-    /** How much of a star at `pixel` shows through what is before it. */
-    clear: (pixel: number) =>
-      1 / (1 + 2 * ((plate.old[pixel] as number) + (plate.young[pixel] as number))),
-    nurseries: () => nurseries,
+    clear,
+    /** What there is in the sky last painted that can stir. */
+    lights(): Lights {
+      const own = sky.glints.filter(({ when }) => when > left);
+      const gathered = halos.filter((at) => (sky.born[at] as number) < halo);
+      return {
+        points: own
+          .map(({ x, y, shine }) => ({
+            x,
+            y,
+            strong: clear(y * width + x) * Math.min(1, 0.45 + 0.5 * shine),
+          }))
+          .concat(
+            gathered.map((at) => ({ x: at % width, y: Math.floor(at / width), strong: 0.8 })),
+          ),
+        courses,
+        births: nurseries,
+        cloudy: (at) => {
+          const young =
+            (plate.young[at] as number) + (plate.gas[at] as number) + (plate.dust[at] as number);
+          return young / (young + 0.3 + 0.5 * (plate.old[at] as number));
+        },
+      };
+    },
     /** Paints the sky at `time` into `words`, handing back often. */
     *paint(time: number, words: Uint32Array): Work<void> {
       const view = viewAt(time);
@@ -507,7 +585,7 @@ export function framer(width: number, height: number, stage: Stage, light: Light
         yield;
       }
       for (const list of Object.values(plate) as Float32Array[]) list.fill(0);
-      nurseries = [];
+      [nurseries, courses] = [[], []];
       const swarms: Swarm[] = [];
       for (const galaxy of GALAXIES) yield* drawGalaxy(galaxy, time, view, swarms);
       yield* drawStars(time, view);
@@ -536,11 +614,14 @@ export function framer(width: number, height: number, stage: Stage, light: Light
         late: 0.75 * (1 - early) * (1 - 0.7 * smooth(8, 12, time)),
         arc: 1 - smooth(3.4, 3.9, time),
       };
+      halo = smooth(5.6, 8, time) + smooth(9, 21, time);
+      left = 0.75 * smooth(3.95, 4.5, time);
+      drift(time, view);
       yield* develop(plate, sky, light, swarms, veil, width, height, words, {
         aged: smooth(8, 18, time),
-        halo: smooth(5.6, 8, time) + smooth(9, 21, time),
+        halo,
         paled: smooth(5.8, 7.5, time),
-        left: 0.75 * smooth(3.95, 4.5, time),
+        left,
       });
     },
   };
