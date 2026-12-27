@@ -428,7 +428,8 @@ export function paintSea(
       const { hue, glitter, flame } = seenAs;
       const { line, isle } = bed;
       if (line < 9) reef++;
-      if (canRoll(along)) rolls++;
+      // Where the row's swell rolls, still water takes a look too.
+      if (along.rolls) rolls += canRoll(along) ? 1 : 0.35;
       const rk = (wx - reefPlace.aside) / CELL + MIDDLE;
       // Here and there the wind tips a crest over.
       const cap =
