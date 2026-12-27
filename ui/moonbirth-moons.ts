@@ -13,6 +13,7 @@ import {
   unfold,
   WIDE,
 } from "./moonbirth-maps.ts";
+import { type Marks, stirring } from "./moonbirth-stir.ts";
 import { CLASH, MOON, type Moment } from "./moonbirth-story.ts";
 import { back, clamp, type Turn, turned, type Vector, type View } from "./moonbirth-view.ts";
 import { smooth } from "./scene-noise.ts";
@@ -202,6 +203,8 @@ export function createBalls(inks: Inks, width: number, height: number) {
     ball: Ball,
     which: number,
     deep: Float32Array,
+    marks: Marks,
+    balls: Uint8Array,
   ) {
     const heights = risen[which] as Float32Array;
     const [plates, chips, land, craters] = [
@@ -311,6 +314,15 @@ export function createBalls(inks: Inks, width: number, height: number) {
           low * 0.35 * (lights.dusk[k] as number) * (0.7 + 0.5 * high + 0.3 * slope) +
           (heat[h + k] as number);
       deep[x] = t;
+      balls[x] = 1;
+      marks.cloud[x] = 0;
+      marks.shine[x] = 0;
+      marks.lives[x] = 0;
+      // Melt glows and dims; a lump tumbles, and what light it has comes and goes.
+      marks.stir[x] =
+        tone > 0.12
+          ? stirring(x * 1.4, y * 1.4, 17, ball.lump ? 0.7 : 0.8 * smooth(0.12, 0.4, tone))
+          : 0;
     }
   };
 }

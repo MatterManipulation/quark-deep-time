@@ -29,6 +29,18 @@ export const back = (m: Turn): Turn => [
   [m[0][2], m[1][2], m[2][2]],
 ];
 
+/** The angle of a direction as a share of a turn, near enough for a texture. */
+export function angle(x: number, y: number): number {
+  const a = Math.abs(x);
+  const b = Math.abs(y);
+  const t = Math.min(a, b) / (Math.max(a, b) + 1e-9);
+  const s = t * t;
+  const eighth = (((-0.0464964749 * s + 0.15931422) * s - 0.327622764) * s * t + t) / (2 * Math.PI);
+  const quarter = b > a ? 0.25 - eighth : eighth;
+  const half = x < 0 ? 0.5 - quarter : quarter;
+  return y < 0 ? 1 - half : half;
+}
+
 /** How the eye sees: a place in space, the Earth's middle at 0 and the disc's pole along the
  * third axis, is turned by `turn` and moved by `earth`, and then lies right, up and away. */
 export interface View {

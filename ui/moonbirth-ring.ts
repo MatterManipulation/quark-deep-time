@@ -4,8 +4,9 @@ import { type Inks, TONES } from "./moonbirth-inks.ts";
 import { between, GRAIN, grain, grained } from "./moonbirth-maps.ts";
 import { CLUMPS, clumpsAt, type Placed } from "./moonbirth-moons.ts";
 import { spiralAt } from "./moonbirth-spiral.ts";
+import { type Marks, stirring } from "./moonbirth-stir.ts";
 import { type Moment, RING, ROUNDING, SPIRAL } from "./moonbirth-story.ts";
-import { clamp, cross, dot, type Vector, type View } from "./moonbirth-view.ts";
+import { angle, clamp, cross, dot, type Vector, type View } from "./moonbirth-view.ts";
 import { smooth } from "./scene-noise.ts";
 import { keep, type Steps } from "./steps.ts";
 
@@ -31,6 +32,12 @@ const MANY = 750;
  * from its middle that begins and goes. */
 const [OUT, ROUND] = [150, 384];
 const [NEAREST, FARTHEST] = [1, 5.4];
+
+/** One grain in so many glows now and then as it turns to the light. */
+const CATCHES = 0.035;
+/** Light runs so many times as fast along the ring as its lanes, which take hours; by how far
+ * out they are, as anything on an orbit. */
+const RUNS = 46;
 
 /** What is kept of each grain. */
 const KEPT = 17;
@@ -147,18 +154,6 @@ const grains = keep(function* (): Steps<{ all: Float32Array; owes: Float32Array;
 });
 export const ringInSteps = () => grains.steps();
 
-/** The angle of a direction as a share of a turn, near enough for a texture. */
-function angle(x: number, y: number): number {
-  const a = Math.abs(x);
-  const b = Math.abs(y);
-  const t = Math.min(a, b) / (Math.max(a, b) + 1e-9);
-  const s = t * t;
-  const eighth = (((-0.0464964749 * s + 0.15931422) * s - 0.327622764) * s * t + t) / TURN;
-  const quarter = b > a ? 0.25 - eighth : eighth;
-  const half = x < 0 ? 0.5 - quarter : quarter;
-  return y < 0 ? 1 - half : half;
-}
-
 /** How far round a place of the ring is, along streams that trail and are wound up as it turns. */
 const streams = (far: number, turns: number, way: number, round: number) =>
   0.44 * Math.log(far) - turns * way + round * 0.021 + 8;
@@ -217,8 +212,13 @@ export function createRing(inks: Inks, width: number, height: number) {
       light.fill(0);
       lies.fill(0);
     },
-    /** Lays the grains where they are at a moment. */
-    *lay({ hour, round: eye }: Moment, view: View, hides: Hides): Steps<void> {
+    /** Lays the grains where they are at a moment, and tells of those that `catches` light. */
+    *lay(
+      { hour, round: eye }: Moment,
+      view: View,
+      hides: Hides,
+      catches: (x: number, y: number, grain: number, tone: number) => void,
+    ): Steps<void> {
       const { turn, earth, lens } = view;
       const [[a0, a1, a2], [b0, b1, b2], [c0, c1, c2]] = turn;
       const [free, round, calm] = [RING.free(hour), RING.round(hour), RING.calm(hour)];
@@ -229,7 +229,7 @@ export function createRing(inks: Inks, width: number, height: number) {
       const clumps = clumpsAt(hour, eye);
       // Debris shows more before it has spread.
       const crowds = comes * (1 + 1.6 * smooth(11.6, 10.6, hour));
-      const spark = (px: number, py: number, pz: number, far: number, own: number) => {
+      const spark = (n: number, px: number, py: number, pz: number, far: number, own: number) => {
         const z = c0 * px + c1 * py + c2 * pz + earth[2];
         if (z < 0.25) return;
         const cx = a0 * px + a1 * py + a2 * pz + earth[0];
@@ -241,6 +241,7 @@ export function createRing(inks: Inks, width: number, height: number) {
         // Nearer the Earth it is hotter, and big pieces keep their heat.
         const tone = hot * (0.72 + 0.5 * own - (0.09 - 0.06 * stirs) * (far - 1.5));
         drop(x, y, crowds * Math.min(1.5, 0.1 + wide * wide), tone, 0.5);
+        if (hash(n, 91) < CATCHES) catches(x, y, n, tone);
       };
       for (let n = 0; n < owes.length; n++) {
         if (n % MANY === 0) yield;
@@ -252,6 +253,7 @@ export function createRing(inks: Inks, width: number, height: number) {
           const [far, at] = spiral.grain(n, all[o + BAND] as number);
           const lift = (all[o + LIFT] as number) - 0.5;
           spark(
+            n,
             far * Math.cos(at),
             far * Math.sin(at),
             lift * Math.abs(lift) * thick * far,
@@ -327,7 +329,7 @@ export function createRing(inks: Inks, width: number, height: number) {
           const to = (out | 0) * ROUND + (((angle(px, py) * ROUND) | 0) % ROUND);
           lies[to] = (lies[to] as number) + 1 / far;
         }
-        if (hash(n, 24) >= winds) spark(px, py, pz, far, own);
+        if (hash(n, 24) >= winds) spark(n, px, py, pz, far, own);
       }
       yield;
       // Spreads what the grains weigh over what lies between them.
@@ -351,7 +353,14 @@ export function createRing(inks: Inks, width: number, height: number) {
     },
     /** Lays the glowing vapour and dust between the grains over a row of light, where nothing
      * nearer stands. The Earth's shadow falls over what the Sun lights of it. */
-    sheet(row: Float32Array, y: number, view: View, { hour, sun }: Moment, deep: Float32Array) {
+    sheet(
+      row: Float32Array,
+      y: number,
+      view: View,
+      { hour, sun }: Moment,
+      deep: Float32Array,
+      marks: Marks,
+    ) {
       const { turn, earth, lens } = view;
       const [[a0, a1, a2], [b0, b1, b2], [c0, c1, c2]] = turn;
       const [round, hot, shown] = [RING.round(hour), RING.heat(hour), RING.shown(hour)];
@@ -432,6 +441,14 @@ export function createRing(inks: Inks, width: number, height: number) {
         const open =
           along >= 0 || aside >= 1 + 1.6 * winds ? 1 : smooth(1 - winds, 1 + 1.6 * winds, aside);
         const lit = open * 0.3 * (1 - 0.75 * hot);
+        marks.shine[x] = (marks.shine[x] as number) * (1 - cover);
+        if (cover > 0.04)
+          marks.stir[x] = stirring(
+            turns * 1024,
+            far * 230,
+            (-way * RUNS) / (far * Math.sqrt(far)),
+            0.62 * smooth(0.04, 0.4, cover),
+          );
         for (let k = 0; k < 3; k++)
           row[x * 3 + k] =
             (row[x * 3 + k] as number) * (1 - cover) +

@@ -3,16 +3,27 @@ import { pixelArt } from "@matter/ui";
 import { createFlow } from "./moonbirth-flow.ts";
 import { createEarth, type Facing } from "./moonbirth-globe.ts";
 import { createImpact, FIRST, impact, LAST } from "./moonbirth-impact.ts";
-import { type Inks, inksOf } from "./moonbirth-inks.ts";
+import { type Inks, inksOf, TONES } from "./moonbirth-inks.ts";
 import { createLife } from "./moonbirth-life.ts";
 import { mapsInSteps } from "./moonbirth-maps.ts";
 import { createMelt } from "./moonbirth-melt.ts";
 import { type Ball, ballsAt, createBalls } from "./moonbirth-moons.ts";
 import { createRing, type Hides, ringInSteps } from "./moonbirth-ring.ts";
 import { createSky } from "./moonbirth-sky.ts";
+import { type Marks, stirring } from "./moonbirth-stir.ts";
 import { CLASH, type Moment, momentAt, SHOWN } from "./moonbirth-story.ts";
-import { after, back, type Turn, turned, unit, type View, viewOf } from "./moonbirth-view.ts";
+import {
+  after,
+  angle,
+  back,
+  type Turn,
+  turned,
+  unit,
+  type View,
+  viewOf,
+} from "./moonbirth-view.ts";
 import type { Scene } from "./SceneStage.tsx";
+import { smooth } from "./scene-noise.ts";
 import { keep, type Steps } from "./steps.ts";
 
 const { threshold } = pixelArt;
@@ -72,6 +83,8 @@ export function createMoonbirth(
   /** The hour of the picture being made, or of the last one that was. */
   let begun = Number.NaN;
   let shown = false;
+  /** Whether nothing has glowed or stirred in it since it was made. */
+  let calm = true;
   /** The picture being made, a step at a time, and how many steps are taken at a tick. */
   let picture: Steps<void> | undefined;
   let rest: Steps<void> | undefined;
@@ -106,9 +119,10 @@ export function createMoonbirth(
       const passed = tick - last;
       last = tick;
       if (still) {
-        if (shown && told === hour) return false;
+        if (shown && calm && told === hour) return false;
         begin(told);
         finish();
+        calm = true;
         return true;
       }
       // The clock tells minutes; between them the hour goes on by itself.
@@ -117,6 +131,9 @@ export function createMoonbirth(
       if (!shown || !(Math.abs(now - begun) < JUMPED)) {
         begin(now);
         finish();
+        painter.get().leap();
+        painter.get().glint(tick);
+        calm = false;
         return true;
       }
       hour = now;
@@ -125,6 +142,7 @@ export function createMoonbirth(
       for (let k = Math.ceil(steps(hour) / TICKS); k > 0 && picture; k--)
         if (picture.next().done) picture = undefined;
       glint(tick);
+      calm = false;
       // What other hours need is made meanwhile, or the first of them would wait for it.
       rest ??= ahead();
       rest.next();
@@ -144,6 +162,7 @@ function* compose(
   steps(hour: number): number;
   paint(hour: number): Steps<void>;
   glint(tick: number): void;
+  leap(): void;
   ahead(): Steps<void>;
 }> {
   const sky = createSky(inks, width, height);
@@ -161,6 +180,14 @@ function* compose(
   const life = createLife(inks, words, width, height);
   const light = new Float32Array(width * 3);
   const deep = new Float32Array(width);
+  const round = new Uint8Array(width);
+  const without = new Float32Array(width);
+  const marks: Marks = {
+    stir: new Int32Array(width),
+    cloud: new Float32Array(width),
+    shine: new Float32Array(width),
+    lives: new Float32Array(width),
+  };
 
   /** Whether the Earth or another ball hides a place. */
   const hiding = (view: View, others: readonly Ball[]): Hides => {
@@ -203,6 +230,29 @@ function* compose(
     };
   }
 
+  /** What a grain of the ring that turns to the light glows with. */
+  const catches = (x: number, y: number, own: number, tone: number) => {
+    const h = 3 * Math.round(TONES * Math.min(1, tone + 0.22));
+    life.spark(Math.round(y), {
+      x: Math.round(x),
+      own,
+      kind: "ember",
+      bright: 0.8,
+      color: [inks.heat[h] as number, inks.heat[h + 1] as number, inks.heat[h + 2] as number],
+    });
+  };
+  /** Fire that has left the ground, by how much redder it is than `without`, streams away from the
+   * Earth. */
+  const streams = (y: number, { earth: [ex, ey, ez], lens }: View) => {
+    const dy = y - (height / 2 - (ey / ez) * lens);
+    for (let x = 0; x < width; x++) {
+      const much = 0.6 * smooth(0.02, 0.3, (light[x * 3] as number) - (without[x] as number));
+      if (marks.stir[x] || much < 0.02) continue;
+      const dx = x - (width / 2 + (ex / ez) * lens);
+      marks.stir[x] = stirring(Math.hypot(dx, dy) * 0.6, angle(dx, dy) * 2048, -30, much);
+    }
+  };
+
   function* paint(hour: number): Steps<void> {
     const now = momentAt(hour);
     const time = CLASH(hour);
@@ -211,6 +261,7 @@ function* compose(
     const others = SHOWN.worlds(now) ? ballsAt(now, view, run, small) : [];
     flow.clear();
     melt.clear();
+    life.clear();
     const flung = SHOWN.blow(now) || SHOWN.ring(now) ? yield* ring.steps() : undefined;
     flung?.clear();
     const facing: Facing = {
@@ -218,19 +269,31 @@ function* compose(
       winds: after(spun((hour / 24) * WINDS), world),
       struck: SHOWN.blow(now) ? yield* strike(now, view, time) : undefined,
     };
-    if (SHOWN.ring(now)) yield* flung?.lay(now, view, hiding(view, others)) ?? [];
+    if (SHOWN.ring(now)) yield* flung?.lay(now, view, hiding(view, others), catches) ?? [];
     yield* mapsInSteps(now);
     earth.begin();
     for (let y = 0; y < height; y++) {
-      sky(light, y, now);
+      sky(light, y, now, (x, own, bright, color) =>
+        life.spark(y, { x, own, kind: "star", bright: 0.26 + 1.2 * bright, color }),
+      );
+      marks.stir.fill(0);
+      marks.cloud.fill(0);
+      marks.shine.fill(0);
+      marks.lives.fill(0);
+      round.fill(0);
+      for (let x = 0; x < width; x++) without[x] = light[x * 3] as number;
       melt.behind(light, y);
       deep.fill(Number.POSITIVE_INFINITY);
-      earth.row(light, y, view, now, facing, deep);
-      for (const [n, ball] of others.entries()) balls(light, y, view, now, ball, n, deep);
+      earth.row(light, y, view, now, facing, deep, marks);
+      for (const [n, ball] of others.entries())
+        balls(light, y, view, now, ball, n, deep, marks, round);
+      for (let x = 0; x < width; x++)
+        if ((deep[x] as number) < Number.POSITIVE_INFINITY) without[x] = light[x * 3] as number;
       flow.row(light, y, view, now, deep, time);
-      if (SHOWN.sheet(now)) flung?.sheet(light, y, view, now, deep);
+      if (SHOWN.sheet(now)) flung?.sheet(light, y, view, now, deep, marks);
       flung?.over(light, y);
       melt.before(light, y, deep);
+      if (SHOWN.blow(now)) streams(y, view);
       for (let x = 0; x < width; x++)
         words[y * width + x] = inks.ink(
           light[x * 3] as number,
@@ -239,7 +302,7 @@ function* compose(
           threshold(x, y),
           (deep[x] as number) < Number.POSITIVE_INFINITY,
         );
-      life.note(y, light, deep, now.steam > 0.3);
+      life.note(y, light, deep, round, marks);
       yield;
     }
   }
@@ -248,6 +311,7 @@ function* compose(
     steps: (hour) => height + (SHOWN.blow(momentAt(((hour % 24) + 24) % 24)) ? 490 : 60),
     paint,
     glint: life.glint,
+    leap: life.leap,
     *ahead() {
       yield* mapsInSteps();
       yield* melt.ahead();

@@ -14,26 +14,30 @@ const LIES = 0.62;
 /** Every so many pixels the glow is worked out, and drawn out between. */
 const APACE = 4;
 
-/** Behind it all: stars, and the dust that still filled the space between the worlds then, which
+/** Behind it all: stars, which it tells of, and the dust that still filled the space between the worlds then, which
  * glows about the Sun in a long wedge as what is left of it does after dusk today. */
 export function createSky(inks: Inks, width: number, height: number) {
   const { air, sun, star } = inks.lights;
   const next = seeded(0x57a2);
   const round = Math.ceil((2 * Math.PI * SWEEP) / width) * width;
-  const stars: { x: number; bright: number; color: readonly number[] }[][] = Array.from(
-    { length: height },
-    () => [],
-  );
+  const stars: { x: number; own: number; bright: number; color: readonly number[] }[][] =
+    Array.from({ length: height }, () => []);
   for (let n = 0; n < (round * height) / APART; n++) {
     const warm = next();
     stars[Math.floor(next() * height)]?.push({
       x: next() * round,
+      own: n,
       bright: 0.05 + 0.8 * next() ** 9,
       color: warm > 0.75 ? sun : warm < 0.2 ? air : star,
     });
   }
   const [bx, by] = [-Math.sin(LIES), Math.cos(LIES)];
-  return function row(light: Float32Array, y: number, now: Moment) {
+  return function row(
+    light: Float32Array,
+    y: number,
+    now: Moment,
+    glows: (x: number, star: number, bright: number, color: readonly number[]) => void,
+  ) {
     const [sx, sy, sz] = now.sun;
     const v = (height / 2 - y) / height;
     // Fire near by drowns the faintest light.
@@ -60,10 +64,11 @@ export function createSky(inks: Inks, width: number, height: number) {
       }
     }
     const turned = ((now.round * SWEEP) % round) + round;
-    for (const { x, bright, color } of stars[y] ?? []) {
+    for (const { x, own, bright, color } of stars[y] ?? []) {
       const i = Math.floor((x + turned) % round);
       if (i >= width) continue;
       const seen = bright * (1 - 0.5 * now.vapour);
+      glows(i, own, seen, color);
       for (let k = 0; k < 3; k++)
         light[i * 3 + k] = (light[i * 3 + k] as number) + seen * (color[k] as number);
     }

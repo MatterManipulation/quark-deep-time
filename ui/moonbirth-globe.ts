@@ -15,8 +15,9 @@ import {
   WIDE,
 } from "./moonbirth-maps.ts";
 import type { Lamp } from "./moonbirth-melt.ts";
+import { type Marks, stirring } from "./moonbirth-stir.ts";
 import { type Moment, SHOWN } from "./moonbirth-story.ts";
-import { clamp, type Turn, type Vector, type View } from "./moonbirth-view.ts";
+import { angle, clamp, type Turn, type Vector, type View } from "./moonbirth-view.ts";
 import { smooth } from "./scene-noise.ts";
 
 /** The Earth while it is being struck: its shape and heat by direction, how to turn what the eye
@@ -69,6 +70,7 @@ export function createEarth(inks: Inks, width: number) {
       now: Moment,
       facing: Facing,
       deep: Float32Array,
+      marks: Marks,
     ) {
       const { lens, earth, height } = view;
       const { struck } = facing;
@@ -202,6 +204,8 @@ export function createEarth(inks: Inks, width: number) {
         let b = 0;
         let tone = 0;
         let raised = 1;
+        let wets = 0;
+        let clouded = 0;
 
         // Rock vapour: a hot fog in bands. Where it is thick, nothing below is seen.
         let thick = 0;
@@ -346,18 +350,23 @@ export function createEarth(inks: Inks, width: number) {
               0,
               (nx * hx + ny * hy + nz * hz) / Math.sqrt(hx * hx + hy * hy + hz * hz),
             );
+            wets = wet;
+            marks.shine[x] = wet * Math.max(shine ** 34, 0.12 * shine ** 6) * smooth(0, 0.3, toSun);
             const glint =
               (1.1 * shine ** 120 + 0.36 * shine ** 20) *
               smooth(-0.05, 0.2, toSun) *
               (0.94 + 0.14 * fine);
             const steel = 0.35 * (1 - blue) * day;
             // Life, late on, colours the water off the coasts, drawn out by its currents.
-            const weed =
-              0.6 *
-              lit *
+            const drifts =
               now.green *
-              Math.exp(-Math.max(0, depth) * 1.1) *
               smooth(-0.3, 0.35, between(u * 0.31, v * 0.31) + 0.3 * between(u * 1.3, v * 1.3));
+            const weed = 0.6 * lit * drifts * Math.exp(-Math.max(0, depth) * 1.1);
+            marks.lives[x] =
+              wet *
+              smooth(-0.02, -0.2, toSun) *
+              now.green *
+              smooth(0.02, 0.5, between(u * 0.55, v * 0.55) + 0.5 * between(u * 1.9, v * 1.9));
             const [offshore, inshore] = [day * (1 - shallow), day * shallow];
             r +=
               (offshore * water[0] +
@@ -427,6 +436,10 @@ export function createEarth(inks: Inks, width: number) {
             : ((rise - lastCloud) * -sx + (rise - (cloud[x] as number)) * sy) * (0.019 / pixel);
           lastCloud = rise;
           cloud[x] = rise;
+          clouded = cover;
+          marks.cloud[x] = cover;
+          marks.shine[x] = (marks.shine[x] as number) * (1 - cover);
+          marks.lives[x] = (marks.lives[x] as number) * (1 - cover);
           if (cover > 0) {
             const white =
               lit * cover * (0.66 + 0.5 * (puff - 0.5) + Math.max(-0.42, Math.min(0.5, lean)));
@@ -458,6 +471,33 @@ export function createEarth(inks: Inks, width: number) {
           smooth(-0.2, 0.4, toSun);
         const h = ((TONES * clamp(tone)) | 0) * 3;
         const holds = 1 - frays;
+        // How its light stirs: fog and clouds along the winds, melt in its cracks, and the sea in
+        // long low swells.
+        const glows = (heat[h] as number) + (heat[h + 1] as number) + (heat[h + 2] as number);
+        const fires = glows / (glows + r + g + b + haze + 0.02);
+        const eases = smooth(0, 0.3, toward);
+        const clouds0 = clouded * (1 - fires);
+        const winds = Math.max(thick * fires, clouds0);
+        if (wets > 0.5 && winds <= 0.3 && fires <= 0.25) {
+          const [across, down] = [nx * 210 + ny * 40, ny * 480 - nx * 150];
+          marks.stir[x] = stirring(across, down, 17, 0.17 * eases);
+        } else if (winds > 0.3) {
+          const [ax, ay, az] = [
+            w00 * nx + w01 * ny + w02 * nz,
+            w10 * nx + w11 * ny + w12 * nz,
+            w20 * nx + w21 * ny + w22 * nz,
+          ];
+          marks.stir[x] = stirring(
+            angle(ax, ay) * 768,
+            az * 330,
+            clouds0 > thick * fires ? -14 : -24,
+            // Not at the pole, where their lines would meet in a star.
+            eases *
+              smooth(0.02, 0.2, ax * ax + ay * ay) *
+              (clouds0 > thick * fires ? 0.3 * clouds0 : 0.62 * winds),
+          );
+        } else if (fires > 0.25)
+          marks.stir[x] = stirring(x, y, 18, 0.78 * smooth(0.25, 0.8, fires));
         light[at] =
           frays * (light[at] as number) + holds * (r + air[0] * haze + (heat[h] as number));
         light[at + 1] =
