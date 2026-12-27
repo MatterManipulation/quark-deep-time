@@ -44,15 +44,15 @@ On an upright phone the sky is turned a quarter, so its long side runs up the sc
 
 ## Cosmic web
 
-The first light, then gravity. By mid-morning it has drawn the gas into threads; through the afternoon the threads feed one great cluster, brighter by the hour; and in the evening you are among its galaxies. At midnight the first light glows again.
+The first light, then gravity. The first stars clear the fog at dawn, and by mid-morning the gas is drawn into threads. Two great clusters fall toward each other through the afternoon and meet at five in a burst of light. In the evening you are among their galaxies, and at midnight the first light glows again.
 
 ## Quasar
 
-A galaxy's heart wakes in the morning and lights the gas around it. At eight its jets break out and blow clouds far larger than the galaxy, and young stars catch along their edge. By evening the engine has stopped, and the clouds dim and spread.
+In the morning the red clouds of a galaxy's last waking drift apart. After noon it tears a small neighbour into a stream, and at half past three its heart wakes and lights the gas around it. At five its jets break out and blow clouds far larger than the galaxy, and young stars catch along their edge. The clouds redden through the night.
 
 ## Star nursery
 
-A nebula of glowing gas and dark towers of dust. One more star lights up every hour, and the great ones change the colour of all that is around them.
+A nebula of glowing gas and dark towers of dust. One more star lights up every hour, and the great ones change the colour of all that is around them. The greatest gathers in a dark knot all afternoon and breaks out at five.
 
 ![Towers of dark dust in a glowing nebula, with new stars shining through the gas](screenshots/4-star-nursery.png)
 
@@ -62,19 +62,36 @@ A dark cloud becomes a star with a disc. Through the working day you hang over t
 
 ## Supernova
 
-Until about nine a giant red star fills the sky, boiling. Then it breaks open. Its light runs out through the dust around it, its insides become a glowing web round a blue heart, and in the evening the last curtains drift by. New stars are born at night, and one of those is the next giant.
+Through the afternoon a giant red star fills the sky, boiling, and at five it breaks open. In the evening its light runs out through the dust around it, and its insides become a glowing web, with a blue heart by the morning. Before noon the last curtains drift by and new stars are born, one of them the next giant.
 
 ![The remnant of a star: a web of orange and red threads round a glowing blue heart](screenshots/5-supernova.png)
 
 ## Birth of the Moon
 
-In the morning a world strikes the young Earth. A ring of fire winds up round it, and the Moon gathers there through the day while the Earth cools, steams and rains. By evening it has its first ocean.
+At five in the afternoon another world, in sight since two, strikes the young Earth. In the evening a ring of fire winds up round it, and the Moon gathers there before midnight. Overnight the Earth cools, steams and rains, and by morning it has its first ocean.
+
+![The young Earth, molten, in a wide ring of glowing debris](screenshots/6-birth-of-the-moon.png)
 
 ## Island
 
-A volcano breaks the sea in the small hours. It is green by the morning, wears down into spires through the day, and ends the evening as an atoll, a ring of reef round still water.
+At five a volcano breaks the sea, and through the evening its lava runs into the water. The island is green by the morning and wears down into spires round a lagoon through the day. By four it is an atoll, a ring of reef round still water.
 
-![A green island of steep ridges under white clouds](screenshots/7-island.png)
+![A green island of steep ridges under white clouds, with a rainbow at its foot](screenshots/7-island.png)
+
+## Worth looking up for
+
+Most of a day in them is quiet. The great moments come around five in the afternoon:
+
+- **Birth of the Moon.** The two worlds touch at 17:00. Half an hour later one of them is gone.
+- **Supernova.** Light breaks through the giant's face, and it tears open from 17:13.
+- **Quasar.** The jets break out of the galaxy's heart.
+- **Cosmic web.** The clusters meet, brightest at 17:03.
+- **Star nursery.** At 17:00 to the second, a great star tears its dark knot open.
+- **Island.** Fire breaks the sea, and by 17:20 its ash stands high over the water.
+
+![Another world striking the young Earth, a wall of fire standing where they touch](.github/readme/impact.png)
+
+At other hours, a star is born in Star nursery on every hour, Island's lava pours into the sea under the stars from 20:30 to 23:00, and Supernova's blue heart is at its fullest around 8:00.
 
 ## Three themes
 
@@ -100,19 +117,19 @@ A volcano breaks the sea in the small hours. It is green by the morning, wears d
 
 Distances, time and framing are compressed where needed to make these changes visible on a screen.
 
-The other seven are worked out from what has been seen or simulated, and say where they go further. Sizes and distances are drawn together, and slow things are sped up. Stars don't twinkle in space; here they glow a little now and then all the same.
+The other seven are worked out from what has been seen or simulated, and say where they go further. Sizes and distances are drawn together, slow things are sped up, and their hours run unevenly, so that the best of each comes when you are there to see it. Stars don't twinkle in space; here they glow a little now and then all the same.
 
 **Cosmic web.**
 
-- **Real**: gravity gathers it as you watch, [worked out in the quick way cosmologists do](https://arxiv.org/abs/1603.00476), from ripples as strong as [those Planck measured](https://arxiv.org/abs/1807.06209). The first stars and galaxies cleared a fog of hydrogen, which [took about a billion years](https://arxiv.org/abs/2108.03699).
+- **Real**: gravity gathers it as you watch, [worked out in the quick way cosmologists do](https://arxiv.org/abs/1603.00476), from ripples as strong as [those Planck measured](https://arxiv.org/abs/1807.06209). The two clusters that meet at five do so in it, some five billion years from now. The first stars and galaxies cleared a fog of hydrogen, which [took about a billion years](https://arxiv.org/abs/2108.03699).
 - **Plausible**: where galaxies light up, which gas is hottest, and the finest threads.
-- **Licence**: the soft focus of what is near, a first light with stronger contrast, a web that runs ahead of the fog, and an end that becomes the next beginning.
+- **Licence**: the soft focus of what is near, a first light with stronger contrast, a web that runs ahead of the fog, the strength of the light where the clusters meet, and an end that becomes the next beginning.
 
 **Quasar.**
 
 - **Real**: jets that [dwarf their galaxy](https://science.nasa.gov/asset/hubble/a-multi-wavelength-view-of-radio-galaxy-hercules-a/), gas [still glowing from a quasar that may have switched off](https://en.wikipedia.org/wiki/Hanny%27s_Voorwerp), [sound waves in the hot gas around](https://chandra.harvard.edu/photo/2003/perseus/), and a great galaxy [merging with a dusty spiral](https://www.eso.org/public/news/eso0903/). The clouds come from a simulation of our own, of a magnetised jet.
 - **Plausible**: the clouds' exact shapes, the torn galaxy's stream, and stars born along a cloud's edge.
-- **Licence**: radio waves, X-rays and visible light seen at once, the finest threads, bright fronts shaped by hand, and a jet that stays lit through the afternoon.
+- **Licence**: radio waves, X-rays and visible light seen at once, the finest threads, bright fronts shaped by hand, and a jet that stays lit through the night.
 
 **Star nursery.**
 
@@ -136,7 +153,7 @@ The other seven are worked out from what has been seen or simulated, and say whe
 
 - **Real**: the impact is a simulation of our own, of 16,000 bodies: a world a little heavier than Mars strikes at 45°, much like [those that leave a moon in orbit at once](https://arxiv.org/abs/2210.01814). Afterwards the Earth [glowed through clouds of rock, then steamed, then had an ocean](https://sseh.uchicago.edu/doc/Zahnle2007.pdf).
 - **Plausible**: the wakes in the ring, and the first coasts.
-- **Licence**: time squeezed unevenly, the finest strings and drops of the fire, moonlets placed by hand, a Moon drawn large in the afternoon, and green far too early.
+- **Licence**: time squeezed unevenly, the finest strings and drops of the fire, moonlets placed by hand, a Moon drawn large in the small hours, and green far too early.
 
 **Island.**
 
