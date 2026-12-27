@@ -26,3 +26,20 @@ export function gradual<T extends object>(make: () => Growing<T>): Gradual<T> {
     },
   };
 }
+
+/** Cuts rows `from` to `to` into `parts` bands with about as much to do in each, going by how
+ * much there is in every row: the first row of each band, and the end. */
+export function evenly(work: Float32Array, from: number, to: number, parts: number): number[] {
+  // An empty row still takes a look.
+  const inRow = (y: number) => (work[y] as number) + 1;
+  let all = 0;
+  for (let y = from; y < to; y++) all += inRow(y);
+  const cuts = [from];
+  let sum = 0;
+  for (let y = from; y < to; y++) {
+    if (sum >= (all * cuts.length) / parts) cuts.push(y);
+    sum += inRow(y);
+  }
+  while (cuts.length <= parts) cuts.push(to);
+  return cuts;
+}

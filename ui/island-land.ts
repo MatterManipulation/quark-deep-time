@@ -348,9 +348,10 @@ export function spread(
   pass(spare, to, side, 1);
 }
 
-/** Draws a map twice as fine into `out`, every new height eased between its four old ones. */
-function refine(from: Float32Array, out: Float32Array) {
-  for (let j = 0; j < CELLS; j++)
+/** Draws a map twice as fine into `out`, every new height eased between its four old ones: all
+ * of it, or its rows `first` to `last`. */
+function refine(from: Float32Array, out: Float32Array, first = 0, last = CELLS) {
+  for (let j = first; j < last; j++)
     for (let k = 0; k < CELLS; k++) {
       const i = j * CELLS + k;
       const here = (from[i] as number) * 9;
@@ -711,21 +712,24 @@ export function landAt({ heights, hot }: Land, age: number, out: Float32Array, h
     heat[i] = ((c[i] as number) * (1 - by) + (d[i] as number) * by) * alight;
 }
 
-/** Fills `out` with the fine map of the land at `age`, from its broad heights then: the small
- * gullies deepen with age, and new lava lies rough. */
+/** Fills `out` with the fine map of the land at `age`, from its broad heights then, in the
+ * broad map's rows `from` to `to`: the small gullies deepen with age, and new lava lies
+ * rough. */
 export function detail(
   { gullies, crust }: Land,
   broad: Float32Array,
   age: number,
   out: Float32Array,
+  from: number,
+  to: number,
 ) {
-  refine(broad, out);
+  refine(broad, out, from, to);
   const cut = smooth(7.6, 12.5, age);
   const lumpy = 0.05 * (1 - smooth(8, 12, age));
   // Before there is a reef the open sea cuts cliffs, and leaves the hardest rock standing off
   // them.
   const cliffs = smooth(6.6, 8.2, age) * (1 - smooth(12.8, 14.6, age));
-  for (let i = 0; i < out.length; i++) {
+  for (let i = from * 2 * FINE; i < to * 2 * FINE; i++) {
     const high = out[i] as number;
     if (high <= 0) {
       if (cliffs > 0 && high > -0.12)

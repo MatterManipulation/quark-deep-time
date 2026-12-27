@@ -3,8 +3,9 @@ import { CELL, type Land, MIDDLE } from "./island-land.ts";
 import type { Color, Light, Lights } from "./island-light.ts";
 import { backlit } from "./island-rays.ts";
 import { bed, bedAt, inside, read, reefAt } from "./island-reef.ts";
-import { layersAt } from "./island-sky.ts";
+import { NEAR, TOP } from "./island-sky.ts";
 import {
+  comeBy,
   FACES,
   join,
   LEAN_X,
@@ -23,7 +24,7 @@ const lerp = (from: number, to: number, by: number) => from + (to - from) * by;
 
 /** Light that comes back out of the sea for each depth, by the metre's root: sand near the
  * surface shows its own colour, and red goes first. */
-function depths({ kinds }: Lights, light: Light): Float32Array {
+export function depths({ kinds }: Lights, light: Light): Float32Array {
   const { beam, shed, lamp, night } = light;
   const table = new Float32Array(256 * 3);
   const into = 0.5 + 0.5 * Math.max(0, lamp[1]);
@@ -92,6 +93,21 @@ export function settle(rgb: Float32Array, width: number, { ink }: Lights, { surf
   lay(glint, [0, 1]);
 }
 
+/** How many pixels of each row of the stage show land, sea, the reef under it, and swell that
+ * rolls: the work is shared out by them. */
+export interface Rows {
+  land: Float32Array;
+  sea: Float32Array;
+  reef: Float32Array;
+  rolls: Float32Array;
+}
+export const makeRows = (height: number): Rows => ({
+  land: new Float32Array(height),
+  sea: new Float32Array(height),
+  reef: new Float32Array(height),
+  rolls: new Float32Array(height),
+});
+
 /** What the sea is painted with. */
 export interface Sea {
   eye: Eye;
@@ -108,6 +124,9 @@ export interface Sea {
   reefAge: number;
   lights: Lights;
   light: Light;
+  rows: Rows;
+  /** What comes back out of the water at each depth: `depths` in this light. */
+  table: Float32Array;
   shadow: (x: number, z: number) => number;
   /** A fire over it: where, in kilometres from the eye, and how strong, 0–1. */
   fire?: { x: number; y: number; z: number; strong: number };
@@ -139,16 +158,46 @@ const spot = {
   turns: new Float64Array(ROLLING),
   steeps: new Float64Array(ROLLING),
 };
+/** What lights the spot however the swell tilts it. */
+const lit = {
+  /** From the spot to the eye. */
+  toX: 0,
+  toY: 1,
+  toZ: 0,
+  /** How it must tilt to throw the sun or moon to the eye, or a fire, and how much of each comes
+   * when it does; and how fast that falls off beside it. */
+  lampX: 0,
+  lampZ: 0,
+  lamp: 0,
+  fireX: 0,
+  fireZ: 0,
+  fire: 0,
+  near: 0,
+  narrow: 0,
+  /** How fast it turns to a mirror edge on, and how far up its ripples look. */
+  power: 5,
+  blur: 0,
+  /** How much of the light in the water comes out, through its surface and through a crest. */
+  out: 0,
+  through: 0,
+  stars: 0,
+};
+/** The sky at its foot over there, the water, and what the water mirrors of the stars. */
+const [footHue, water, mirrored] = [0, 1, 2].map(() => new Float64Array(3)) as [
+  Float64Array,
+  Float64Array,
+  Float64Array,
+];
 /** What a spot sends to the eye, and how much of it is sun or fire glittering. */
 const seenAs = { hue: new Float64Array(3), glitter: 0, flame: 0 };
 
 /** Everything about a sea that is the same all over it, and how to read and light a spot. */
 function reader(sea: Sea) {
-  const { eye, land, ground, place, reefPlace, gone, reefAge, lights, light, shadow, fire } = sea;
+  const { eye, land, ground, place, reefPlace, gone, reefAge, lights, light, table } = sea;
+  const { shadow, fire } = sea;
   const { width, focal, horizon, ahead, up } = eye;
   const { kinds } = lights;
   const { sun, lamp, beam, high, middle, foot, away, night, day } = light;
-  const table = depths(lights, light);
   const reef = reefAt(reefAge);
   const bearing = Math.atan2(sun[0], sun[2]);
   const shining = smooth(-0.03, 0.03, lamp[1]);
@@ -245,82 +294,107 @@ function reader(sea: Sea) {
         : 0;
   };
 
-  /** Lights the spot as the swell tilts it by `sx` and `sz`. Calm water
-   * mirrors the stars already in `rgb`. */
-  const lightSpot = (rgb: Float32Array, swellX: number, swellZ: number, crest: number) => {
-    const { wx, z, sunny, sheltered, calm, gusts, rough, toward, haze, deep, net } = spot;
-    const sx = spot.leanX + swellX;
-    const sz = spot.leanZ + swellZ;
-    const far = Math.hypot(wx, up, z);
+  /** Works out what lights the spot however it tilts. Calm water mirrors the stars already
+   * in `rgb`. */
+  const castSpot = (rgb: Float32Array) => {
+    const { wx, z, sunny, sheltered, calm, gusts, rough, toward, deep, net } = spot;
+    const far = Math.sqrt(wx * wx + up * up + z * z);
     const [vx, vy, vz] = [-wx / far, up / far, -z / far];
-    const long = 1 / Math.hypot(sx, 1, sz);
-    // What faces away is hidden by the wave before it, so nothing is seen quite edge on.
-    const leans = (vy - vx * sx - vz * sz) * long;
-    const facing = 0.03 + (leans + Math.sqrt(leans * leans + 0.0016)) / 2;
-    const glance = Math.min(0.62, 0.02 + 0.98 * (1 - facing) ** (5 + rough * 90));
-    const rise = Math.max(0.01, 2 * facing * long - vy) + Math.sqrt(rough) * 0.7;
-    const [near, top] = layersAt(rise / Math.sqrt(Math.max(0.05, 1 - rise * rise)));
-
+    lit.toX = vx;
+    lit.toY = vy;
+    lit.toZ = vz;
+    lit.power = 5 + rough * 90;
+    lit.blur = Math.sqrt(rough) * 0.7;
     // Sun, moon and fire are thrown back by every ripple that leans the right way.
     const spread = rough * 1.3 + 0.0012;
-    const thrown = (lx: number, ly: number, lz: number) => {
-      const hy = vy + ly;
-      if (hy <= 0.02) return 0;
-      const [offX, offZ] = [-(vx + lx) / hy - sx, -(vz + lz) / hy - sz];
-      return (
-        Math.exp(-(offX * offX * 1.5 + offZ * offZ) / (2 * spread)) / (spread * (0.25 + vy * 3))
-      );
-    };
-    const glitter = Math.min(
-      2.2,
-      0.028 * shining * sunny * calm * thrown(lamp[0], lamp[1], lamp[2]),
-    );
-    let flame = 0;
+    const most = 1 / (spread * (0.25 + vy * 3));
+    lit.narrow = 1 / (2 * spread);
+    const hy = vy + lamp[1];
+    lit.lamp = hy > 0.02 ? 0.028 * shining * sunny * calm * most : 0;
+    lit.lampX = -(vx + lamp[0]) / hy;
+    lit.lampZ = -(vz + lamp[2]) / hy;
+    lit.fire = 0;
     if (fire && fire.z > z) {
       const [ax, ay, az] = [fire.x - wx, fire.y, fire.z - z];
-      const away = Math.hypot(ax, ay, az);
-      flame =
-        fire.strong *
-        Math.min(1.3, 0.013 * thrown(ax / away, ay / away, az / away)) *
-        smooth(0, 0.8, az);
+      const away = Math.sqrt(ax * ax + ay * ay + az * az);
+      const hy = vy + ay / away;
+      if (hy > 0.02) lit.fire = 0.013 * most;
+      lit.fireX = -(vx + ax / away) / hy;
+      lit.fireZ = -(vz + az / away) / hy;
+      lit.near = fire.strong * smooth(0, 0.8, az);
     }
-    // Light comes through a crest that stands between the eye and it.
-    const through = Math.max(0, sz) * crest ** 3 * (1 - sheltered) * 3.6;
-    // A face turned to the sun takes more of it in.
-    const turned = Math.max(0.4, 1 - (sx * lamp[0] + sz * lamp[2]) * 2.4 * day);
-    const body =
-      (1 - glance) *
-      lerp(0.5, 1, sunny) *
-      (1 - bed.coral * 0.35) *
-      (1 + net * 0.4 - gusts * 0.4) *
-      lerp(0.72, 1.14, crest) *
-      turned;
+    lit.through = (1 - sheltered) * 3.6;
+    lit.out = lerp(0.5, 1, sunny) * (1 - bed.coral * 0.35) * (1 + net * 0.4 - gusts * 0.4);
+    lit.stars = sheltered * night * 0.8;
     const n = Math.min(255, (Math.sqrt(deep * 1000) * 12) | 0) * 3;
     const above =
       (Math.max(0, horizon - 2 - Math.round((spot.y - horizon) * 0.9)) * width + spot.x) * 3;
-    const stars = sheltered * night * 0.8;
-    seenAs.glitter = glitter;
-    seenAs.flame = flame;
     for (let c = 0; c < 3; c++) {
-      const low = lerp(away[c] as number, foot[c] as number, toward);
-      const sky = lerp(lerp(low, middle[c] as number, near), high[c] as number, top);
-      const over = stars > 0 ? lerp(sky, rgb[above + c] as number, stars) : sky;
-      const water = lerp(
+      footHue[c] = lerp(away[c] as number, foot[c] as number, toward);
+      water[c] = lerp(
         table[n + c] as number,
         (kinds.coral[c] as number) * lerp(1, table[n + c] as number, 0.35),
         bed.coral * 0.72,
       );
-      const v =
-        water * body +
-        (table[100 * 3 + c] as number) * through +
-        over * glance * (0.86 + 0.14 * sunny) +
-        (beam[c] as number) * glitter * 0.62 +
-        (kinds.lava[c] as number) * flame;
-      seenAs.hue[c] = lerp(v, low * 0.94, haze);
+      mirrored[c] = rgb[above + c] as number;
     }
   };
-  return { row, readSpot, lightSpot };
+
+  /** Lights the spot that was cast as the swell tilts it. This runs for every pixel of the sea,
+   * and for each face of those that roll. */
+  const lightSpot = (swellX: number, swellZ: number, crest: number) => {
+    const { toX, toY, toZ, narrow, stars } = lit;
+    const { haze, sunny } = spot;
+    const sx = spot.leanX + swellX;
+    const sz = spot.leanZ + swellZ;
+    const long = 1 / Math.sqrt(sx * sx + 1 + sz * sz);
+    // What faces away is hidden by the wave before it, so nothing is seen quite edge on.
+    const leans = (toY - toX * sx - toZ * sz) * long;
+    const facing = 0.03 + (leans + Math.sqrt(leans * leans + 0.0016)) / 2;
+    const glance = Math.min(0.62, 0.02 + 0.98 * (1 - facing) ** lit.power);
+    const rise = Math.max(0.01, 2 * facing * long - toY) + lit.blur;
+    const looks = rise / Math.sqrt(Math.max(0.05, 1 - rise * rise));
+    const [near, top] = [smooth(...NEAR, looks), smooth(...TOP, looks)];
+
+    let glitter = 0;
+    if (lit.lamp > 0) {
+      const [offX, offZ] = [lit.lampX - sx, lit.lampZ - sz];
+      glitter = Math.min(2.2, lit.lamp * Math.exp(-(offX * offX * 1.5 + offZ * offZ) * narrow));
+    }
+    let flame = 0;
+    if (lit.fire > 0) {
+      const [offX, offZ] = [lit.fireX - sx, lit.fireZ - sz];
+      const thrown = lit.fire * Math.exp(-(offX * offX * 1.5 + offZ * offZ) * narrow);
+      flame = lit.near * Math.min(1.3, thrown);
+    }
+    // Light comes through a crest that stands between the eye and it.
+    const through = Math.max(0, sz) * crest * crest * crest * lit.through;
+    // A face turned to the sun takes more of it in.
+    const turned = Math.max(0.4, 1 - (sx * lamp[0] + sz * lamp[2]) * 2.4 * day);
+    const body = (1 - glance) * lit.out * lerp(0.72, 1.14, crest) * turned;
+    const mirrors = glance * (0.86 + 0.14 * sunny);
+    seenAs.glitter = glitter;
+    seenAs.flame = flame;
+    const { hue } = seenAs;
+    for (let c = 0; c < 3; c++) {
+      const low = footHue[c] as number;
+      const sky = lerp(lerp(low, middle[c] as number, near), high[c] as number, top);
+      const over = stars > 0 ? lerp(sky, mirrored[c] as number, stars) : sky;
+      const v =
+        (water[c] as number) * body +
+        (table[100 * 3 + c] as number) * through +
+        over * mirrors +
+        (beam[c] as number) * glitter * 0.62 +
+        (kinds.lava[c] as number) * flame;
+      hue[c] = lerp(v, low * 0.94, haze);
+    }
+  };
+  return { row, readSpot, castSpot, lightSpot };
 }
+
+/** Whether the spot rolls: not where swell is too fine to see, on an islet or in a lagoon. */
+const canRoll = ({ rolls }: { rolls: boolean }) =>
+  rolls && bed.isle <= -0.2 && spot.sheltered <= 0.7;
 
 /** Paints the sea in rows `from` to `to`, over everything but the land, as it lies at
  * `seconds`. */
@@ -332,24 +406,29 @@ export function paintSea(
   living: Living,
   seconds: number,
 ) {
-  const { eye, seen, reefPlace, lights, light } = sea;
+  const { eye, seen, reefPlace, lights, light, rows } = sea;
   const { width, horizon } = eye;
   const { kinds } = lights;
   const { beam, shed, day } = light;
-  const { row, readSpot, lightSpot } = reader(sea);
-  const stand = () => standing(eye, spot.z, spot.across, spot.turns, spot.steeps, seconds);
+  const { row, readSpot, castSpot, lightSpot } = reader(sea);
+  const come = comeBy(seconds);
   for (let y = Math.max(from, horizon); y < to; y++) {
     const along = row(y);
     const { z, rj, deepen, haze } = along;
+    let [reef, rolls] = [0, 0];
     for (let x = 0; x < width; x++) {
       const at = y * width + x;
       if ((seen.far[at] as number) > 0) continue;
       readSpot(x, y, along);
-      const { x: sx, z: sz, high } = stand();
-      lightSpot(rgb, sx, sz, high);
+      castSpot(rgb);
+      const stand = standing(eye, spot.z, spot.across, spot.turns, spot.steeps, come);
+      const { z: sz, high } = stand;
+      lightSpot(stand.x, sz, high);
       const { wx, sunny, sheltered, gusts } = spot;
       const { hue, glitter, flame } = seenAs;
       const { line, isle } = bed;
+      if (line < 9) reef++;
+      if (canRoll(along)) rolls++;
       const rk = (wx - reefPlace.aside) / CELL + MIDDLE;
       // Here and there the wind tips a crest over.
       const cap =
@@ -370,18 +449,16 @@ export function paintSea(
       const spark = hash(x, y);
       const glints = isle <= 0 && !surfing && spark < Math.min(0.4, (glitter + flame) * 0.3);
       const seenAt = at * 3;
-      const palms = smooth(0.16, 0.24, isle);
-      const shade = 1.4 * grain(rk * 9, rj * 9) - 0.3;
-      const drift = 0.95 + 0.25 * grain(rk * 1.3 + 9, rj * 1.3) + 0.12 * grain(rk * 7, rj * 7);
-      for (let c = 0; c < 3; c++) {
-        let v = hue[c] as number;
-        if (isle > 0) {
+      if (isle > 0) {
+        const palms = smooth(0.16, 0.24, isle);
+        const shade = 1.4 * grain(rk * 9, rj * 9) - 0.3;
+        const drift = 0.95 + 0.25 * grain(rk * 1.3 + 9, rj * 1.3) + 0.12 * grain(rk * 7, rj * 7);
+        for (let c = 0; c < 3; c++) {
           const bright = (beam[c] as number) * 0.8 * sunny + (shed[c] as number) * 0.66;
           const leaf = lerp(kinds.forest[c] as number, kinds.meadow[c] as number, shade);
-          v = lerp((kinds.sand[c] as number) * drift, leaf, palms) * bright;
+          rgb[seenAt + c] = lerp((kinds.sand[c] as number) * drift, leaf, palms) * bright;
         }
-        rgb[seenAt + c] = v;
-      }
+      } else for (let c = 0; c < 3; c++) rgb[seenAt + c] = hue[c] as number;
       if (!surfing && !glints) continue;
       const moving = surfing ? living.surf : living.glint;
       moving.at.push(at);
@@ -407,6 +484,8 @@ export function paintSea(
         moving.light.push((hue[c] as number) + thrown);
       }
     }
+    rows.reef[y] = reef;
+    rows.rolls[y] = rolls;
   }
 }
 
@@ -422,7 +501,10 @@ export function gatherSwell(
 ) {
   const { eye, seen, lights } = sea;
   const { width, horizon } = eye;
-  const { row, readSpot, lightSpot } = reader(sea);
+  const { ink } = lights;
+  const { row, readSpot, castSpot, lightSpot } = reader(sea);
+  const come = comeBy(seconds);
+  const { hue } = seenAs;
   swell.eye = eye;
   for (let y = Math.max(from, horizon); y < to; y++) {
     const along = row(y);
@@ -431,20 +513,23 @@ export function gatherSwell(
       const at = y * width + x;
       if (still[at] || (seen.far[at] as number) > 0) continue;
       readSpot(x, y, along);
-      if (bed.isle > -0.2 || spot.sheltered > 0.7) continue;
+      if (!canRoll(along)) continue;
       const n = join(swell, at, spot.turns, spot.steeps);
       const most = swell.most[n] as number;
       // Whatever has been laid over the water since it was painted stays on it as it rolls.
-      const now = standing(eye, spot.z, spot.across, spot.turns, spot.steeps, seconds);
-      lightSpot(rgb, now.x, now.z, now.high);
-      const laid = seenAs.hue.map((value, c) => (rgb[at * 3 + c] as number) - value);
-      for (const [face, [tilt, high]] of FACES.entries()) {
-        lightSpot(rgb, tilt * most * LEAN_X, tilt * most * LEAN_Z, high);
-        const [r, g, b] = seenAs.hue.map((value, c) => Math.max(0, value + (laid[c] as number)));
-        swell.inks[n * FACES.length + face] = lights.ink(
-          r as number,
-          g as number,
-          b as number,
+      castSpot(rgb);
+      const now = standing(eye, spot.z, spot.across, spot.turns, spot.steeps, come);
+      lightSpot(now.x, now.z, now.high);
+      const red = (rgb[at * 3] as number) - (hue[0] as number);
+      const green = (rgb[at * 3 + 1] as number) - (hue[1] as number);
+      const blue = (rgb[at * 3 + 2] as number) - (hue[2] as number);
+      for (let face = 0; face < FACES.length; face++) {
+        const [tilt, high] = FACES[face] as (typeof FACES)[number];
+        lightSpot(tilt * most * LEAN_X, tilt * most * LEAN_Z, high);
+        swell.inks[n * FACES.length + face] = ink(
+          Math.max(0, (hue[0] as number) + red),
+          Math.max(0, (hue[1] as number) + green),
+          Math.max(0, (hue[2] as number) + blue),
           x,
           y,
         );

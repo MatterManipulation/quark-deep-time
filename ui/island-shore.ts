@@ -16,9 +16,10 @@ export const beachAt = (x: number, z: number) =>
   smooth(1, 0.55, Math.hypot((x - BAY.x) / BAY.wide, (z - BAY.z) / BAY.deep));
 
 /** How exposed the coast is about a place on the fine map, 0–1. */
-const exposed = (k: number, j: number) =>
-  smooth(0.36, 0.6, grain(k * 0.17 + 11, j * 0.17 + 5)) *
-  (1 - beachAt((k / 2 - MIDDLE) * CELL, (j / 2 - MIDDLE) * CELL));
+const exposed = (k: number, j: number) => {
+  const open = smooth(0.36, 0.6, grain(k * 0.17 + 11, j * 0.17 + 5));
+  return open > 0 ? open * (1 - beachAt((k / 2 - MIDDLE) * CELL, (j / 2 - MIDDLE) * CELL)) : 0;
+};
 
 /** How much higher the land stands for being cut off in a cliff, at a place on the fine map
  * that lies `high` over the sea. */
@@ -34,7 +35,7 @@ const APART = 13;
 export function rockAt(k: number, j: number): number {
   const [a, b] = [Math.floor(k / APART), Math.floor(j / APART)];
   const chance = hash(a + 17, b);
-  if (chance > 0.65 * exposed(k, j)) return -1;
+  if (chance > 0.65 || chance > 0.65 * exposed(k, j)) return -1;
   const size = 1.4 + 4 * hash(a, b + 91) ** 2;
   const x = k - (a + 0.3 + 0.4 * hash(a + 5, b + 3)) * APART;
   const y = j - (b + 0.3 + 0.4 * hash(a + 8, b + 6)) * APART;

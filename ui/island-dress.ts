@@ -34,13 +34,15 @@ export const makeDress = (): Dress => ({
   spare: new Float32Array(COUNT),
 });
 
-/** Works out how open each cell lies and how much lava warms it. */
+/** Works out how open each cell lies and how much lava warms it, if any is `alight`; and for
+ * rays between the peaks, if the sun `shines` through, where the air lies in shadow. */
 export function feel(
   land: Float32Array,
   { around, spare, heat, warmth, roof, eaves }: Dress,
   alight: boolean,
+  shines: boolean,
 ) {
-  spread(roof, CELLS, 13, eaves, spare);
+  if (shines) spread(roof, CELLS, 13, eaves, spare);
   spread(land, CELLS, 7, around, spare);
   if (alight) spread(heat, CELLS, 9, warmth, spare);
   else warmth.fill(0);

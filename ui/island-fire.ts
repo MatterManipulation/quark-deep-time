@@ -9,7 +9,7 @@ const lerp = (from: number, to: number, by: number) => from + (to - from) * by;
 
 /** A tile of billows as ash and steam boil up in them, rounded lumps with sharp folds between,
  * smaller ones on the greater: how far each point stands out, and which way it faces, right
- * and up. It repeats, so a puff can take any part of it. */
+ * and up; and how far the highest does. It repeats, so a puff can take any part of it. */
 const TILE = 128;
 export const billows = gradual(function* () {
   const bulge = new Float32Array(TILE * TILE);
@@ -38,7 +38,8 @@ export const billows = gradual(function* () {
       right[i] = gx / long;
       up[i] = gy / long;
     }
-  return { bulge: bulge.map((value) => value / 1.3), right, up };
+  const lumpy = bulge.map((value) => value / 1.3);
+  return { bulge: lumpy, right, up, most: lumpy.reduce((a, b) => Math.max(a, b)) };
 });
 
 /** A plume over a vent: where its foot is on the stage, and its shape in art pixels. */
@@ -63,11 +64,27 @@ export interface Plume {
   haze: number;
 }
 
-/** A plume is painted a part of its pixels at a time, this many parts in turn: the same parts
- * a new picture comes through in. */
-export const TURNS = 8;
-/** What a plume is worked out on, a value a pixel of the stage: how near its puffs come, which
- * way what shows of them faces, and how much of it there is. */
+/** A plume is painted a part of its pixels at a time: of every `rows`th row from `row`, all of
+ * them, or with a `shift` of 3 the `turn`th eighth. */
+export interface Part {
+  turn: number;
+  shift: number;
+  row: number;
+  rows: number;
+}
+export const WHOLE: Part = { turn: 0, shift: 0, row: 0, rows: 1 };
+/** One of the eight parts that a new picture comes through in. */
+export const eighth = (turn: number): Part => ({ turn, shift: 3, row: 0, rows: 1 });
+/** One of sixteen: each eighth in every other row, and then in the rows between. */
+export const sixteenth = (turn: number): Part => ({
+  turn: turn >> 1,
+  shift: 3,
+  row: turn & 1,
+  rows: 2,
+});
+/** What a plume is worked out on, a value a pixel whose turn it is, row after row from the
+ * plume's top: how near its puffs come, which way what shows of them faces, and how much of it
+ * there is. */
 export interface Smoke {
   near: Float32Array;
   right: Float32Array;
@@ -83,50 +100,243 @@ export const makeSmoke = (count: number): Smoke => ({
   thick: new Float32Array(count),
 });
 
-/** How many steps smoke thins out in. */
-const COVERS = 8;
-/** One ink laid `by` over another. */
-function laid(under: number, over: number, by: number): number {
-  if (by >= 1) return over;
-  const mix = (shift: number) => {
-    const from = (under >>> shift) & 255;
-    return Math.round(from + (((over >>> shift) & 255) - from) * by) << shift;
-  };
-  return ((255 << 24) | mix(16) | mix(8) | mix(0)) >>> 0;
-}
+/** The first row from `py` on that is one of the part's. */
+const rowFrom = (py: number, { row, rows }: Part) => py + ((row - py) & (rows - 1));
 
-/** The part of the stage a plume may reach. */
-function boundsOf({ x, y, tall, foot, spread, lean }: Plume, width: number, height: number) {
+/** The pixels of the stage a plume may reach whose turn it is: every `2 ** shift`th of a row,
+ * from its first row `top` on. */
+interface Reach extends Part {
+  left: number;
+  end: number;
+  top: number;
+  last: number;
+  /** How many there may be in a row. */
+  across: number;
+}
+function reachOf(
+  { x, y, tall, foot, spread, lean }: Plume,
+  width: number,
+  height: number,
+  part: Part,
+): Reach {
   const widest = foot + tall * spread;
+  const left = Math.max(0, Math.floor(x - widest * 1.8));
+  const end = Math.min(width - 1, Math.ceil(x + widest * 1.8 + lean * tall));
+  const top = Math.max(0, Math.floor(y - tall * 1.1 - widest));
   return {
-    left: Math.max(0, Math.floor(x - widest * 1.8)),
-    end: Math.min(width - 1, Math.ceil(x + widest * 1.8 + lean * tall)),
-    top: Math.max(0, Math.floor(y - tall * 1.1 - widest)),
+    ...part,
+    left,
+    end,
+    top: rowFrom(top, part),
     last: Math.min(height - 1, Math.floor(y + 1)),
+    across: (Math.max(0, end - left) >> part.shift) + 1,
   };
 }
-/** How far past column `px` of row `py` the next pixel is whose `turn` it is. */
-const skip = (px: number, py: number, turn: number | undefined) =>
-  turn === undefined ? 0 : (((5 * turn - 15 * py - px) % TURNS) + TURNS) % TURNS;
+/** The first column from `px` on in row `py` whose turn it is: those where 5 × px + 3 × py
+ * comes to it, of eight. */
+const startOf = (px: number, py: number, turn: number, shift: number) =>
+  px + ((5 * turn + py - px) & ((1 << shift) - 1));
 
-/** Clears a plume away to `base`: the pixels whose turn it is, or all of them. */
+/** Clears a part of a plume away to `base`. */
 export function wipePlume(
   words: Uint32Array,
   base: Uint32Array,
   width: number,
   height: number,
   plume: Plume,
-  turn: number | undefined,
+  part: Part,
 ) {
-  const { left, end, top, last } = boundsOf(plume, width, height);
-  const side = turn === undefined ? 1 : TURNS;
-  for (let py = top; py <= last; py++)
-    for (let px = left + skip(left, py, turn); px <= end; px += side)
-      words[py * width + px] = base[py * width + px] as number;
+  const { left, end, top, last, turn, shift, rows } = reachOf(plume, width, height, part);
+  const side = 1 << shift;
+  for (let py = top; py <= last; py += rows) {
+    const row = py * width;
+    for (let at = row + startOf(left, py, turn, shift); at <= row + end; at += side)
+      words[at] = base[at] as number;
+  }
 }
 
-/** Paints a plume as it is at `time`, in seconds, over what `words` holds: the pixels whose
- * turn it is, or all of them. It is made of puffs that are born at the vent, swell as they
+/** A puff as it is at one moment: its middle and size on the stage, how far before the plume's
+ * own middle it is, how much of it there is, and how it takes its billows from the tile. */
+const puff = {
+  x: 0,
+  y: 0,
+  r: 1,
+  deep: 0,
+  share: 0,
+  tileX: 0,
+  tileY: 0,
+  scale: 1,
+  melts: 0,
+  rough: 0,
+  ragged: 0,
+};
+/** Finds the plume's `n`th puff at `time`, and says whether there is anything of it. */
+function findPuff({ x, y, tall, foot, spread, lean, fire, puffs }: Plume, n: number, time: number) {
+  // The higher a puff the slower it climbs, so they crowd together into a head.
+  const turns = time / 150 + n / puffs;
+  const born = Math.floor(turns);
+  const age = turns - born;
+  const share = smooth(0, 0.02, age) * (1 - smooth(0.32, 1, age));
+  if (share <= 0) return false;
+  const seed = n * 7;
+  const rise = tall * (1 - (1 - age ** 1.5) ** 1.9) * (0.86 + 0.24 * hash(seed + 1, born));
+  const part = rise / tall;
+  const wide = foot + rise * spread;
+  const size = hash(seed + 2, born);
+  const r = wide * (0.26 + 0.3 * size * size + 0.3 * smooth(0.2, 0, part) + 0.3 * part) + 1;
+  puff.x =
+    x + lean * tall * part ** 1.8 + (hash(seed + 3, born) + hash(seed + 8, born) - 1) * 0.95 * wide;
+  puff.y = y - rise;
+  puff.r = r;
+  puff.deep = (hash(seed + 4, born) * 2 - 1) * wide * 0.7;
+  puff.share = share;
+  puff.tileX = hash(seed + 5, born) * TILE;
+  puff.tileY = hash(seed + 6, born) * TILE;
+  // Low down it boils in small hard lumps; higher they run together, broad and soft.
+  puff.scale = Math.min(2, lerp(30, 13 + 9 * hash(seed + 7, born), smooth(0.05, 0.5, part)) / r);
+  puff.melts = r * lerp(0.3, 0.75, part);
+  puff.rough = lerp(0.62, 0.2, smooth(0.05, 0.6, part));
+  // What only steams is torn by the wind at once.
+  puff.ragged = lerp(1.15, 0.75, part) + 0.9 * (1 - fire);
+  return true;
+}
+
+/** Adds the puff that was found to the smoke. This runs a hundred thousand times a second and
+ * more, so what holds along a row is worked out once for it. */
+function addPuff(smoke: Smoke, reached: Reach) {
+  const { left, end, top, last, turn, shift, rows, across } = reached;
+  const { x, y, r, deep, share, tileX, tileY, scale, melts, rough, ragged } = puff;
+  const { bulge, right, up, most } = billows.whole();
+  const { near, thick, lump: lumps, right: rights, up: ups } = smoke;
+  const side = 1 << shift;
+  const reach = r * 1.2;
+  // Past this even the highest billow is thin air.
+  const room = 1 + (most - 0.62) * ragged;
+  const flat = 0.45 * (1 - rough / 0.62);
+  const own = rough / 0.62;
+  const inv = 1 / r;
+  const wideMelt = 1 / (2 * melts);
+  const bottom = Math.min(last, y + reach);
+  for (let py = rowFrom(Math.max(top, Math.floor(y - reach)), reached); py <= bottom; py += rows) {
+    const dy = (py + 0.5 - y) / r;
+    const rest = room - dy * dy;
+    if (rest <= 0) continue;
+    const half = Math.min(reach, r * Math.sqrt(rest) + 1);
+    const to = Math.min(end, x + half);
+    const base = dy * dy + 0.62 * ragged;
+    const tile = ((dy * r * scale + tileY) & (TILE - 1)) << 7;
+    const row = (py - top) * across;
+    for (
+      let px = startOf(Math.max(left, Math.floor(x - half)), py, turn, shift);
+      px <= to;
+      px += side
+    ) {
+      const away = px + 0.5 - x;
+      const dx = away * inv;
+      const i = tile + ((away * scale + tileX) & (TILE - 1));
+      const lump = bulge[i] as number;
+      const off = dx * dx + base - lump * ragged;
+      if (off >= 1) continue;
+      const round = off > 0 ? Math.sqrt(1 - off) : 1;
+      const at = row + ((px - left) >> shift);
+      thick[at] = (thick[at] as number) + round * share;
+      const comes = deep + round * r;
+      const was = near[at] as number;
+      const over = comes - was;
+      if (over <= -melts) continue;
+      if (over > 0) near[at] = comes;
+      const t = over >= melts ? 1 : (over + melts) * wideMelt;
+      const by = t * t * (3 - 2 * t);
+      const keep = 1 - by;
+      rights[at] = (rights[at] as number) * keep + (dx * 0.62 + (right[i] as number) * rough) * by;
+      ups[at] = (ups[at] as number) * keep + ((up[i] as number) * rough - dy * 0.62) * by;
+      lumps[at] = (lumps[at] as number) * keep + (flat + lump * (0.55 + 0.45 * round) * own) * by;
+    }
+  }
+}
+
+/** How many steps smoke thins out in. */
+const COVERS = 8;
+/** One ink laid `by` over another. */
+function laid(under: number, over: number, by: number): number {
+  if (by >= 1) return over;
+  const [b, g, r] = [(under >>> 16) & 255, (under >>> 8) & 255, under & 255];
+  const blue = Math.round(b + (((over >>> 16) & 255) - b) * by);
+  const green = Math.round(g + (((over >>> 8) & 255) - g) * by);
+  const red = Math.round(r + ((over & 255) - r) * by);
+  return ((255 << 24) | (blue << 16) | (green << 8) | red) >>> 0;
+}
+/** The hue of the smoke at the pixel being lit. */
+const hue = new Float64Array(3);
+
+/** Lights the smoke and lays it over what `words` holds. */
+function lightSmoke(
+  words: Uint32Array,
+  width: number,
+  { y, tall, thick, fire, ash, haze }: Plume,
+  { left, end, top, last, turn, shift, rows, across }: Reach,
+  smoke: Smoke,
+  { kinds, ink }: Lights,
+  { beam, shed, lamp, day, foot: air }: Light,
+) {
+  const { cloud, basalt, lava, ember, molten } = kinds;
+  const [lampX, lampY, lampZ] = lamp;
+  const side = 1 << shift;
+  // Steam before the sun shines through; ash does not.
+  const through = 0.9 * smooth(0.2, 0.7, lampZ) * smooth(0, 0.2, day) * smooth(0.3, 0, ash);
+  for (let py = top; py <= last; py += rows) {
+    const rise = Math.max(0, y - py);
+    const thin = lerp(2.4, 0.95, smooth(0.15, 0.95, rise / tall));
+    // Fire lights every billow from below and glows through the folds between them: hard at
+    // the vent, and less and less as the column climbs.
+    const hard = fire * Math.exp(-rise / (tall * 0.09));
+    const soft = fire * Math.exp(-rise / (tall * 0.24));
+    const row = (py - top) * across;
+    for (let px = startOf(left, py, turn, shift); px <= end; px += side) {
+      const at = row + ((px - left) >> shift);
+      const much = smoke.thick[at] as number;
+      if (much === 0) continue;
+      const dense = (1 - Math.exp(-much * thin)) * thick;
+      // So little would be a scatter of dots.
+      if (dense < 0.09) continue;
+      const cover = Math.min(COVERS, Math.floor(dense * COVERS + threshold(px, py))) / COVERS;
+      if (cover <= 0) continue;
+      const nx = smoke.right[at] as number;
+      const ny = smoke.up[at] as number;
+      const lump = smoke.lump[at] as number;
+      const lit = smooth(
+        -0.6,
+        1,
+        nx * lampX + ny * lampY - 0.6 * lampZ * Math.sqrt(Math.max(0, 1 - nx * nx - ny * ny)),
+      );
+      const fold = smooth(0.62, 0.2, lump);
+      const below = smooth(0.3, -0.9, ny);
+      const under = hard * (0.8 + 0.6 * below) + soft * (0.95 * below + 0.22 * fold);
+      const crease = 0.66 + 0.34 * smooth(0.12, 0.6, lump);
+      const ashen = ash * (0.7 + 0.3 * fold);
+      const white = smooth(1, 1.7, under);
+      const red = smooth(0.1, 0.8, under);
+      const sunned = crease * (lit * 1.05 + through);
+      const shaded = (0.74 + 0.36 * ny) * crease * (1 - ash * 0.42);
+      for (let c = 0; c < 3; c++) {
+        const own = lerp(cloud[c] as number, (basalt[c] as number) * 1.3, ashen);
+        const flame = lerp(
+          ember[c] as number,
+          lerp(lava[c] as number, molten[c] as number, white),
+          red,
+        );
+        const v =
+          own * (beam[c] as number) * sunned + (shed[c] as number) * shaded + flame * under * 0.86;
+        hue[c] = lerp(v, air[c] as number, haze);
+      }
+      const to = py * width + px;
+      const over = ink(hue[0] as number, hue[1] as number, hue[2] as number, px, py);
+      words[to] = laid(words[to] as number, over, cover);
+    }
+  }
+}
+
+/** Paints a part of a plume as it is at `time`, in seconds, over what `words` holds. It is made of puffs that are born at the vent, swell as they
  * climb, are bent away by the wind and thin out. */
 export function paintPlume(
   words: Uint32Array,
@@ -134,129 +344,25 @@ export function paintPlume(
   height: number,
   plume: Plume,
   time: number,
-  turn: number | undefined,
+  part: Part,
   smoke: Smoke,
-  { kinds, ink }: Lights,
-  { beam, shed, lamp, day, foot: air }: Light,
+  lights: Lights,
+  light: Light,
 ) {
-  const lumps = billows.whole();
-  const side = turn === undefined ? 1 : TURNS;
-  const { x, y, tall, foot, spread, lean, thick, fire, ash, haze, puffs } = plume;
-  const { left, end, top, last } = boundsOf(plume, width, height);
-  for (let py = top; py <= last; py++)
-    for (let px = left + skip(left, py, turn); px <= end; px += side) {
-      const at = py * width + px;
-      smoke.near[at] = -1e3;
-      smoke.thick[at] = 0;
-    }
-  for (let n = 0; n < puffs; n++) {
-    // The higher a puff the slower it climbs, so they crowd together into a head.
-    const turns = time / 150 + n / puffs;
-    const born = Math.floor(turns);
-    const age = turns - born;
-    const chance = (salt: number) => hash(n * 7 + salt, born);
-    const rise = tall * (1 - (1 - age ** 1.5) ** 1.9) * (0.86 + 0.24 * chance(1));
-    const part = rise / tall;
-    const wide = foot + rise * spread;
-    const r = wide * (0.26 + 0.3 * chance(2) ** 2 + 0.3 * smooth(0.2, 0, part) + 0.3 * part) + 1;
-    const out = (chance(3) + chance(8) - 1) * 0.95;
-    const cx = x + lean * tall * part ** 1.8 + out * wide;
-    const cy = y - rise;
-    const deep = (chance(4) * 2 - 1) * wide * 0.7;
-    const share = smooth(0, 0.02, age) * (1 - smooth(0.32, 1, age));
-    if (share <= 0) continue;
-    const [tileX, tileY] = [chance(5) * TILE, chance(6) * TILE];
-    // Low down it boils in small hard lumps; higher they run together, broad and soft.
-    const scale = Math.min(2, lerp(30, 13 + 9 * chance(7), smooth(0.05, 0.5, part)) / r);
-    const melts = lerp(0.3, 0.75, part);
-    const rough = lerp(0.62, 0.2, smooth(0.05, 0.6, part));
-    // What only steams is torn by the wind at once.
-    const ragged = lerp(1.15, 0.75, part) + 0.9 * (1 - fire);
-    const from = Math.max(left, Math.floor(cx - r * 1.2));
-    for (let py = Math.max(top, Math.floor(cy - r * 1.2)); py <= Math.min(last, cy + r * 1.2); py++)
-      for (let px = from + skip(from, py, turn); px <= Math.min(end, cx + r * 1.2); px += side) {
-        const [dx, dy] = [(px + 0.5 - cx) / r, (py + 0.5 - cy) / r];
-        const i =
-          (((dy * r * scale + tileY) & (TILE - 1)) << 7) + ((dx * r * scale + tileX) & (TILE - 1));
-        const lump = lumps.bulge[i] as number;
-        const off = dx * dx + dy * dy + (0.62 - lump) * ragged;
-        if (off >= 1) continue;
-        const round = Math.sqrt(1 - Math.max(0, off));
-        const at = py * width + px;
-        smoke.thick[at] = (smoke.thick[at] as number) + round * share;
-        const near = deep + round * r;
-        const was = smoke.near[at] as number;
-        const by = smooth(-r * melts, r * melts, near - was);
-        if (by <= 0) continue;
-        smoke.near[at] = Math.max(was, near);
-        const [nx, ny] = [
-          dx * 0.62 + (lumps.right[i] as number) * rough,
-          -dy * 0.62 + (lumps.up[i] as number) * rough,
-        ];
-        smoke.right[at] = lerp(smoke.right[at] as number, nx, by);
-        smoke.up[at] = lerp(smoke.up[at] as number, ny, by);
-        smoke.lump[at] = lerp(
-          smoke.lump[at] as number,
-          lerp(0.45, lump * (0.55 + 0.45 * round), rough / 0.62),
-          by,
-        );
-      }
-  }
-  const { cloud, basalt, lava, ember, molten } = kinds;
-  // Steam before the sun shines through; ash does not.
-  const through = 0.9 * smooth(0.2, 0.7, lamp[2]) * smooth(0, 0.2, day) * smooth(0.3, 0, ash);
-  for (let py = top; py <= last; py++) {
-    const rise = Math.max(0, y - py);
-    const thin = lerp(2.4, 0.95, smooth(0.15, 0.95, rise / tall));
-    // Fire lights every billow from below and glows through the folds between them: hard at
-    // the vent, and less and less as the column climbs.
-    const hard = Math.exp(-rise / (tall * 0.09));
-    const soft = Math.exp(-rise / (tall * 0.24));
-    for (let px = left + skip(left, py, turn); px <= end; px += side) {
-      const at = py * width + px;
-      if (smoke.thick[at] === 0) continue;
-      const dense = (1 - Math.exp(-(smoke.thick[at] as number) * thin)) * thick;
-      // So little would be a scatter of dots.
-      if (dense < 0.09) continue;
-      const cover = Math.min(COVERS, Math.floor(dense * COVERS + threshold(px, py))) / COVERS;
-      if (cover <= 0) continue;
-      const [nx, ny] = [smoke.right[at] as number, smoke.up[at] as number];
-      const lit = smooth(
-        -0.6,
-        1,
-        nx * lamp[0] + ny * lamp[1] - 0.6 * lamp[2] * Math.sqrt(Math.max(0, 1 - nx * nx - ny * ny)),
-      );
-      const fold = smooth(0.62, 0.2, smoke.lump[at] as number);
-      const below = smooth(0.3, -0.9, ny);
-      const under = fire * (hard * (0.8 + 0.6 * below) + soft * (0.95 * below + 0.22 * fold));
-      const crease = 0.66 + 0.34 * smooth(0.12, 0.6, smoke.lump[at] as number);
-      const [ashen, white, red] = [
-        ash * (0.7 + 0.3 * fold),
-        smooth(1, 1.7, under),
-        smooth(0.1, 0.8, under),
-      ];
-      const hue = (c: 0 | 1 | 2) => {
-        const own = lerp(cloud[c], basalt[c] * 1.3, ashen) * crease;
-        const flame = lerp(ember[c], lerp(lava[c], molten[c], white), red);
-        const v =
-          own * beam[c] * (lit * 1.05 + through) +
-          shed[c] * (0.74 + 0.36 * ny) * crease * (1 - ash * 0.42) +
-          flame * under * 0.86;
-        return lerp(v, air[c], haze);
-      };
-      words[at] = laid(words[at] as number, ink(hue(0), hue(1), hue(2), px, py), cover);
-    }
-  }
+  const reach = reachOf(plume, width, height, part);
+  const count = Math.max(0, reach.last - reach.top + 1) * reach.across;
+  smoke.near.fill(-1e3, 0, count);
+  smoke.thick.fill(0, 0, count);
+  for (let n = 0; n < plume.puffs; n++) if (findPuff(plume, n, time)) addPuff(smoke, reach);
+  lightSmoke(words, width, plume, reach, smoke, lights, light);
 }
 
-/** Where clots of lava are in the air, and what each hides. */
-export type Thrown = [at: number, behind: number][];
+/** Where clots of lava are in the air, and what each hides, one after the other. */
+export type Thrown = number[];
 /** Takes them out of the picture again. */
 export function lift(words: Uint32Array, thrown: Thrown) {
-  for (let n = thrown.length - 1; n >= 0; n--) {
-    const [at, behind] = thrown[n] as Thrown[number];
-    words[at] = behind;
-  }
+  for (let n = thrown.length - 2; n >= 0; n -= 2)
+    words[thrown[n] as number] = thrown[n + 1] as number;
   thrown.length = 0;
 }
 
@@ -274,14 +380,14 @@ export function paintSparks(
 ) {
   const { lava, molten, ember } = kinds;
   const count = Math.round(size * 7);
+  // It comes in gusts.
+  const gust = 0.55 + 0.45 * grain(time * 1.3, 5);
   for (let n = 0; n < count; n++) {
     const life = 2.2 + 2.2 * hash(n, 7);
     const turns = time / life + hash(n, 3);
     const born = Math.floor(turns);
     const at = turns - born;
     const strong = 0.35 + 0.65 * hash(n, born * 5 + 1) ** 1.5;
-    // It comes in gusts.
-    const gust = 0.55 + 0.45 * grain(time * 1.3, 5);
     const px = Math.round(x + (hash(n, born * 9 + 2) - 0.5) * size * 1.5 * at * strong);
     const py = Math.round(y - 4 * at * (1 - at) * size * 1.35 * strong * gust);
     if (px < 0 || py < 0 || px >= width || py >= height) continue;
@@ -289,7 +395,7 @@ export function paintSparks(
     const hue = heat > 0.6 ? molten : heat > 0.25 ? lava : ember;
     const by = heat > 0.6 ? 1.7 : 1.3;
     const to = py * width + px;
-    thrown.push([to, words[to] as number]);
+    thrown.push(to, words[to] as number);
     words[to] = ink(hue[0] * by, hue[1] * by, hue[2] * by, px, py);
   }
 }

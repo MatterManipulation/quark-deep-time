@@ -298,7 +298,17 @@ function shareAt(life: Cloud["life"], hour: number): number {
   return lerp(before[1], after[1], (hour - before[0]) / (after[0] - before[0]));
 }
 
-/** Paints a cloud where nothing nearer hides it, lit anew, and marks what it covers. */
+/** How much of a cloud there is at `hour`, over a mountain `peak` high: it takes one to hold
+ * a cloud. */
+const showing = ({ caught, life }: Cloud, hour: number, peak: number) =>
+  shareAt(life, hour) * (caught ? smooth(0.6, 1.5, peak) : 1);
+
+/** Lights a cloud anew, if it shows, before it is painted. */
+export function lightCloud(cloud: Cloud, light: Light, hour: number, peak: number) {
+  if (showing(cloud, hour, peak) > 0) shine(cloud.heap.whole(), light, cloud.lit());
+}
+
+/** Paints a cloud as it was lit where nothing nearer hides it, and marks what it covers. */
 export function paintCloud(
   rgb: Float32Array,
   covered: Uint8Array,
@@ -312,12 +322,10 @@ export function paintCloud(
   peak: number,
 ) {
   const { width, height } = eye;
-  const { caught, at, drift, life, solid } = cloud;
-  // It takes a mountain to hold one.
-  const share = shareAt(life, hour) * (caught ? smooth(0.6, 1.5, peak) : 1);
+  const { caught, at, drift, solid } = cloud;
+  const share = showing(cloud, hour, peak);
   if (share <= 0) return;
   const [heap, lit] = [cloud.heap.whole(), cloud.lit()];
-  shine(heap, light, lit);
   const z = caught ? place.back + cloud.z : cloud.z;
   const foot = caught ? peak + cloud.foot : cloud.foot;
   const { sun, beam, shed, away } = light;

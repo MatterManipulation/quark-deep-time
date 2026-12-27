@@ -7,7 +7,10 @@ const lerp = (from: number, to: number, by: number) => from + (to - from) * by;
 
 /** How far the sky has gone from its foot to its middle, and from there to its height, at a
  * height of `up`, as a slope. */
-export const layersAt = (up: number) => [smooth(0, 0.15, up), smooth(0.08, 0.4, up)] as const;
+export const [NEAR, TOP] = [
+  [0, 0.15],
+  [0.08, 0.4],
+] as const;
 
 /** Paints rows `from` to `to` of the sky: its colours, high ice cloud and the sun. */
 export function paintSky(
@@ -22,15 +25,17 @@ export function paintSky(
   const { sun, beam, high, middle, foot, away } = light;
   const before = sun[2] > 0.05;
   const [sx, sy] = [sun[0] / sun[2], sun[1] / sun[2]];
+  const bearing = Math.atan2(sun[0], sun[2]);
+  const towards = Float64Array.from({ length: width }, (_, x) =>
+    Math.exp(-((Math.abs(Math.atan((x + 0.5 - ahead) / focal) - bearing) / 0.8) ** 2)),
+  );
   for (let y = from; y < to; y++) {
     const up = (horizon - y - 0.5) / focal;
-    const [near, top] = layersAt(up);
+    const [near, top] = [smooth(...NEAR, up), smooth(...TOP, up)];
     for (let x = 0; x < width; x++) {
       const across = (x + 0.5 - ahead) / focal;
       const apart = before ? Math.hypot(across - sx, (up - sy) * 1.5) : 9;
-      const toward = Math.exp(
-        -((Math.abs(Math.atan(across) - Math.atan2(sun[0], sun[2])) / 0.8) ** 2),
-      );
+      const toward = towards[x] as number;
       const glow =
         Math.exp(-apart * 6) * 0.34 + Math.exp(-apart * 16) * 0.5 + Math.exp(-apart * 48) * 1.1;
       // High ice, combed out by the wind up there.

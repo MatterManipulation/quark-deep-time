@@ -1,10 +1,11 @@
 import type { ThemePalette } from "@matter/sdk/window";
 import { pixelArt } from "@matter/ui";
-import { cloudsFor, paintCloud } from "./island-clouds.ts";
+import { cloudsFor, lightCloud, paintCloud } from "./island-clouds.ts";
 import { feel, makeDress, paintLand, paintNeighbour } from "./island-dress.ts";
 import { paintFalls } from "./island-falls.ts";
 import {
   billows,
+  eighth,
   glow,
   lift,
   makeSmoke,
@@ -12,20 +13,23 @@ import {
   type Plume,
   paintPlume,
   paintSparks,
+  sixteenth,
   type Thrown,
-  TURNS,
   upwell,
+  WHOLE,
   wipePlume,
 } from "./island-fire.ts";
 import { forest } from "./island-forest.ts";
-import { type Gradual, gradual } from "./island-growing.ts";
+import { evenly, type Gradual, gradual } from "./island-growing.ts";
 import { CELL, CELLS, detail, FINE, land, landAt, MIDDLE } from "./island-land.ts";
 import { blend, type Light, lightOf } from "./island-light.ts";
-import { paintRays } from "./island-rays.ts";
+import { backlit, paintRays } from "./island-rays.ts";
 import { raisePalms } from "./island-reef.ts";
 import {
+  depths,
   gatherSwell,
   type Living,
+  makeRows,
   mirrorLand,
   nothingLiving,
   paintSea,
@@ -50,26 +54,34 @@ const stars = gradual(() => scatter(30000));
 const NEIGHBOUR: Place = { back: 32, aside: -15.5 };
 
 /** How often the picture is painted anew, in paintings an hour: oftener from `FROM` to `TO`,
- * while the eye is on its way and the fire comes up. */
-const [OFTEN, SELDOM] = [180, 110];
+ * while the eye is on its way and the fire comes up. On a small stage all of it goes a quarter
+ * as many pixels, so fewer still make smaller steps than a large one's. */
+const LARGE = { often: 180, seldom: 110 } as const;
+const SMALL = { often: 80, seldom: 80 } as const;
 const [FROM, TO] = [15.5, 19.5];
-const FIRST = FROM * SELDOM;
-const LAST = FIRST + (TO - FROM) * OFTEN;
-const STEPS = LAST + (24 - TO) * SELDOM;
-const stepOf = (hour: number) =>
-  Math.floor(
-    hour < FROM
-      ? hour * SELDOM
-      : hour < TO
-        ? FIRST + (hour - FROM) * OFTEN
-        : LAST + (hour - TO) * SELDOM,
-  );
-const hourOf = (step: number) =>
-  step < FIRST
-    ? step / SELDOM
-    : step < LAST
-      ? FROM + (step - FIRST) / OFTEN
-      : TO + (step - LAST) / SELDOM;
+/** The paintings of a day: how many there are, which one an hour falls in, and the hour of
+ * each. */
+function paintingsOf({ often, seldom }: typeof LARGE | typeof SMALL) {
+  const first = FROM * seldom;
+  const last = first + (TO - FROM) * often;
+  return {
+    steps: last + (24 - TO) * seldom,
+    stepOf: (hour: number) =>
+      Math.floor(
+        hour < FROM
+          ? hour * seldom
+          : hour < TO
+            ? first + (hour - FROM) * often
+            : last + (hour - TO) * seldom,
+      ),
+    hourOf: (step: number) =>
+      step < first
+        ? step / seldom
+        : step < last
+          ? FROM + (step - first) / often
+          : TO + (step - last) / seldom,
+  };
+}
 /** How many steps the clock may run ahead before the picture catches up at once. */
 const BEHIND = 8;
 /** How many parts a new picture comes through the old in, how many ticks apart, and ticks a
@@ -102,6 +114,7 @@ export function createIsland(
     channels(hues(n / 23)).map((value) => value / 255),
   );
   const focal = small ? width * 1.85 : Math.max(width, height * 1.6) * 0.96;
+  const { steps, stepOf, hourOf } = paintingsOf(small ? SMALL : LARGE);
   const count = width * height;
   const larger = Math.max(1, Math.sqrt(count / COMMON));
   const rgb = new Float32Array(count * 3);
@@ -120,6 +133,7 @@ export function createIsland(
   const fine = new Float32Array(FINE * FINE);
   const clothes = makeDress();
   const clouds = cloudsFor(focal, small);
+  const rows = makeRows(height);
   /** The sea that rolls now, and the next one while it is worked out. */
   let rolling = makeSwell(count);
   let brewing = makeSwell(count);
@@ -233,6 +247,7 @@ export function createIsland(
     let burning: Fire | undefined;
     // Shadows of the fair-weather clouds overhead, which are out of the picture.
     const shadow = (x: number, z: number) => {
+      if (light.day <= 0) return 1;
       const patch =
         grain(x * 1.1 + z * 0.8 + hour * 3 + 10, z * 1.2 - x * 0.7 + hour * 8) +
         (grain(x * 5 - z * 3, z * 5 + x * 3 + hour * 8) - 0.5) * 0.34;
@@ -250,6 +265,8 @@ export function createIsland(
       reefAge,
       lights,
       light,
+      rows,
+      table: depths(lights, light),
       shadow,
     };
     /** The same work on bands of rows or columns, a job each, and more of them on a large
@@ -266,6 +283,23 @@ export function createIsland(
         (_, n) => () =>
           work(Math.round(lerp(from, to, n / parts)), Math.round(lerp(from, to, (n + 1) / parts))),
       );
+    };
+    /** The same for work that lies unevenly, in rows from `from` down: `share` of them if there
+     * were some in every pixel of the stage, and each with as much of it. How much there is hardly
+     * changes from one picture to the next. */
+    const evened = (
+      from: number,
+      share: number,
+      load: Float32Array,
+      work: (from: number, to: number) => void,
+    ) => {
+      const much = load.subarray(from).reduce((sum, row) => sum + row, 0) / count;
+      const parts = Math.max(1, Math.ceil(share * larger * (done < 0 ? 0.3 : much)));
+      let cuts: number[] | undefined;
+      return Array.from({ length: parts }, (_, n) => () => {
+        cuts ??= evenly(load, from, height, parts);
+        work(cuts[n] as number, cuts[n + 1] as number);
+      });
     };
     // The new island's neighbour comes up out of the haze before the eye leaves the old one's.
     const besideIt = ({ back, aside }: Place): Place => ({
@@ -285,10 +319,19 @@ export function createIsland(
         for (let i = 0; i < ground.length; i++) peak = Math.max(peak, ground[i] as number);
       },
       () => shade(ground, light.lamp, clothes.lit, clothes.roof),
-      () => feel(ground, clothes, age < 9.4),
-      () => detail(island, ground, age, fine),
+      () => feel(ground, clothes, age < 9.4, backlit(light) > 0),
+      ...bands(0, CELLS, 3, (from, to) => detail(island, ground, age, fine, from, to)),
       ...bands(0, width, 8, (from, to) => look(from, to, eye, place, fine, seen)),
-      ...bands(0, horizon, 3, (from, to) =>
+      () => {
+        for (let y = 0, at = 0; y < height; y++) {
+          let land = 0;
+          for (let x = 0; x < width; x++, at++) if ((seen.far[at] as number) > 0) land++;
+          rows.land[y] = land;
+          // Over the reef there is twice as much to work out.
+          rows.sea[y] = y < horizon ? 0 : width - land + (rows.reef[y] as number);
+        }
+      },
+      ...bands(0, horizon, 5, (from, to) =>
         paintSky(rgb, from, to, eye, light, blend(kinds.molten, kinds.foam, 0.3 + 0.6 * light.day)),
       ),
       ...bands(0, horizon, light.night > 0 ? 10 : 0, (from, to) =>
@@ -301,7 +344,7 @@ export function createIsland(
           paintNeighbour(rgb, seen, from, to, eye, place, island, age, shows, lights, light),
         ),
       ),
-      ...bands(0, height, 12, (from, to) =>
+      ...evened(0, 70, rows.land, (from, to) =>
         paintLand(rgb, from, to, {
           eye,
           seen,
@@ -329,21 +372,21 @@ export function createIsland(
             strong: fire,
           };
       },
-      ...bands(horizon, height, 18, (from, to) => paintSea(rgb, from, to, sea, living, seconds)),
+      ...evened(horizon, 50, rows.sea, (from, to) => paintSea(rgb, from, to, sea, living, seconds)),
       () => upwell(rgb, eye, seen, bornPlace, bornAge, lights, light),
-      ...bands(0, height, 3, (from, to) => {
+      ...bands(0, height, 5, (from, to) => {
         const vent = burning?.plumes[0];
         if (vent) glow(rgb, from, to, eye, vent, lights);
       }),
       ...bands(0, width, 3, (from, to) => mirrorLand(rgb, from, to, sea)),
       () => paintFalls(rgb, sea, fine, clothes.lit, living),
       () => breakShore(rgb, sea, living),
-      ...bands(horizon, height, 5, (from, to) => raisePalms(rgb, from, to, sea)),
+      ...evened(horizon, 50, rows.reef, (from, to) => raisePalms(rgb, from, to, sea)),
       () => covered.fill(0),
-      ...clouds.map(
-        (cloud) => () =>
-          paintCloud(rgb, covered, eye, seen, place, cloud, lights, light, hour, peak),
-      ),
+      ...clouds.flatMap((cloud) => [
+        () => lightCloud(cloud, light, hour, peak),
+        () => paintCloud(rgb, covered, eye, seen, place, cloud, lights, light, hour, peak),
+      ]),
       ...bands(0, height, 6, (from, to) =>
         paintRays(rgb, from, to, eye, seen, place, clothes.roof, clothes.eaves, light),
       ),
@@ -385,7 +428,7 @@ export function createIsland(
         still.set(covered);
         for (const { at } of [living.surf, living.glint]) for (const i of at) still[i] = 1;
       },
-      ...bands(horizon, height, 46, (from, to) =>
+      ...evened(horizon, 190, rows.rolls, (from, to) =>
         gatherSwell(rgb, from, to, sea, still, brewing, seconds),
       ),
       () => {
@@ -481,7 +524,15 @@ export function createIsland(
     }
     if (tick % 2 === 0 || turn === 1) fly(seconds, light, far);
     if (!fire) return;
-    const smoking = all ? undefined : (part ?? tick % TURNS);
+    // Smoke climbs a fifth as many pixels a second on a small stage, so there it is painted
+    // anew half as often.
+    const smoking = all
+      ? WHOLE
+      : part !== undefined
+        ? eighth(part)
+        : small
+          ? sixteenth(tick % 16)
+          : eighth(tick % 8);
     for (const plume of fire.plumes) wipePlume(words, base, width, height, plume, smoking);
     for (const plume of fire.plumes)
       paintPlume(words, width, height, plume, seconds, smoking, smoke, lights, light);
@@ -510,14 +561,14 @@ export function createIsland(
         else if (done < 0) {
           begin(stepAt(tick), tick);
           jobs.push(() => come(true));
-          for (let part = 0; part < TURNS; part++) jobs.push(() => move(tick, false, part));
+          for (let part = 0; part < THROUGH; part++) jobs.push(() => move(tick, false, part));
         } else return false;
       return true;
     },
     draw(tick, still) {
       const step = stepAt(tick);
-      const ahead = (step - done + STEPS) % STEPS;
-      const apart = done < 0 ? STEPS : Math.min(ahead, STEPS - ahead);
+      const ahead = (step - done + steps) % steps;
+      const apart = done < 0 ? steps : Math.min(ahead, steps - ahead);
       if (apart > BEHIND || (still && apart > 0)) {
         const { paint, stir } = plan(step, tick / SECOND);
         for (const job of paint) job();

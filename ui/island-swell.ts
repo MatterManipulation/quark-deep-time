@@ -26,6 +26,7 @@ export const TRAINS = (
 /** The longest of them are seen to roll by; the rest only ride on them. */
 export const ROLLING = 3;
 const ROLLERS = TRAINS.slice(0, ROLLING);
+type Roller = (typeof TRAINS)[number];
 
 const WAVE = 1024;
 const TURN = 2 * Math.PI;
@@ -43,7 +44,7 @@ const SLOPES = HEIGHTS.map(
 );
 export const slopeAt = (phase: number) => SLOPES[(phase * (WAVE / TURN)) & (WAVE - 1)] as number;
 /** How far each rolling train has come at `seconds`, in parts of a `WAVE`. */
-const comeBy = (seconds: number) =>
+export const comeBy = (seconds: number) =>
   ROLLERS.map(({ pace }) => (((pace * seconds) / TURN) % 1) * WAVE);
 
 /** How many looks it takes to find where the eye's way meets the swell. */
@@ -92,32 +93,34 @@ export interface Stand {
   z: number;
   high: number;
 }
+const stand: Stand = { x: 0, z: 0, high: 0 };
 /** Looks at the swell from `eye` at level water `z` away and `across` it, as a slope: `turns`
- * and `steeps` are the rolling trains' there. */
+ * and `steeps` are the rolling trains' there, and `come` how far they have come. It answers
+ * with the one record. */
 export function standing(
   { up }: Eye,
   z: number,
   across: number,
   turns: Float64Array,
   steeps: Float64Array,
-  seconds: number,
+  come: readonly number[],
 ): Stand {
-  const come = comeBy(seconds);
-  const turn = ROLLERS.map((_, t) => ((turns[t] as number) / TURN) * WAVE - (come[t] as number));
-  const rise = ROLLERS.map(({ by }, t) => (steeps[t] as number) / by / up);
-  const rate = ROLLERS.map(({ kx, kz }) => ((z * (kz + kx * across)) / TURN) * WAVE);
-  const q = meets(...(turn as Three), ...(rise as Three), ...(rate as Three));
-  const stand = {
-    x: 0,
-    z: 0,
-    high: highAt(q, (rise as Three)[0] + (rise as Three)[1] + (rise as Three)[2]),
-  };
-  for (const [t, { dx, dz }] of ROLLERS.entries()) {
-    const met = (turn[t] as number) - (rate[t] as number) * q;
-    const slope = (steeps[t] as number) * (SLOPES[met & (WAVE - 1)] as number);
-    stand.x += slope * dx;
-    stand.z += slope * dz;
-  }
+  const [a, b, c] = ROLLERS as unknown as readonly [Roller, Roller, Roller];
+  const [steepA, steepB, steepC] = [steeps[0] as number, steeps[1] as number, steeps[2] as number];
+  const turnA = ((turns[0] as number) / TURN) * WAVE - (come[0] as number);
+  const turnB = ((turns[1] as number) / TURN) * WAVE - (come[1] as number);
+  const turnC = ((turns[2] as number) / TURN) * WAVE - (come[2] as number);
+  const [riseA, riseB, riseC] = [steepA / a.by / up, steepB / b.by / up, steepC / c.by / up];
+  const rateA = ((z * (a.kz + a.kx * across)) / TURN) * WAVE;
+  const rateB = ((z * (b.kz + b.kx * across)) / TURN) * WAVE;
+  const rateC = ((z * (c.kz + c.kx * across)) / TURN) * WAVE;
+  const q = meets(turnA, turnB, turnC, riseA, riseB, riseC, rateA, rateB, rateC);
+  const slopeA = steepA * (SLOPES[(turnA - rateA * q) & (WAVE - 1)] as number);
+  const slopeB = steepB * (SLOPES[(turnB - rateB * q) & (WAVE - 1)] as number);
+  const slopeC = steepC * (SLOPES[(turnC - rateC * q) & (WAVE - 1)] as number);
+  stand.x = slopeA * a.dx + slopeB * b.dx + slopeC * c.dx;
+  stand.z = slopeA * a.dz + slopeB * b.dz + slopeC * c.dz;
+  stand.high = highAt(q, riseA + riseB + riseC);
   return stand;
 }
 
@@ -206,20 +209,27 @@ export function roll(
   const [alongA, alongB, alongC] = ROLLERS.map(({ kz }) => (kz / TURN) * WAVE) as Three;
   const [sideA, sideB, sideC] = ROLLERS.map(({ kx }) => (kx / TURN) * WAVE) as Three;
   const [partA, partB, partC] = PARTS.map((part) => (part * STEEPEST) / 255) as Three;
+  // They lie row after row, so what holds along a row is worked out as it is come to.
+  let [start, end] = [0, 0];
+  let [z, wide] = [0, 0];
   for (let n = first; n < count; n += step) {
     const to = at[n] as number;
-    const y = (to / width) | 0;
-    const x = to - y * width;
-    const z = (focal * up) / (y + 0.5 - horizon);
-    const across = (x + 0.5 - ahead) / focal;
+    if (to >= end) {
+      const y = (to / width) | 0;
+      start = y * width;
+      end = start + width;
+      z = (focal * up) / (y + 0.5 - horizon);
+      wide = z / focal;
+    }
+    const wx = (to - start + 0.5 - ahead) * wide;
     const i = n * ROLLING;
     const [a, b, c] = [steeps[i] as number, steeps[i + 1] as number, steeps[i + 2] as number];
     const turnA = (turns[i] as number) / 64 - comeA;
     const turnB = (turns[i + 1] as number) / 64 - comeB;
     const turnC = (turns[i + 2] as number) / 64 - comeC;
-    const rateA = z * (alongA + sideA * across);
-    const rateB = z * (alongB + sideB * across);
-    const rateC = z * (alongC + sideC * across);
+    const rateA = z * alongA + wx * sideA;
+    const rateB = z * alongB + wx * sideB;
+    const rateC = z * alongC + wx * sideC;
     const [highA, highB, highC] = [a * riseA, b * riseB, c * riseC];
     const q = meets(turnA, turnB, turnC, highA, highB, highC, rateA, rateB, rateC);
     const tilt =
@@ -228,8 +238,7 @@ export function roll(
       c * partC * (SLOPES[(turnC - rateC * q) & (WAVE - 1)] as number);
     const by = Math.min(1, Math.max(-1, tilt / (most[n] as number)));
     // Where between two of the five tilts it lies; they are closer where water is nearly level.
-    const part =
-      2 + (Math.abs(by) < 0.4 ? by / 0.4 : Math.sign(by) * (1 + (Math.abs(by) - 0.4) / 0.6));
+    const part = by > 0.4 ? 3 + (by - 0.4) / 0.6 : by < -0.4 ? 1 + (by + 0.4) / 0.6 : 2 + by / 0.4;
     const face = Math.min(3, part | 0);
     const share = ((part - face) * 16 + 0.5) | 0;
     const own = n * FACES.length;
