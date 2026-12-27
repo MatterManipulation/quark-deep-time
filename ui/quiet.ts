@@ -56,23 +56,32 @@ export function quietLight(
   return light;
 }
 
-/** How a small stage shows a pixel: as it is where the theme's text reads through the
- * glass over it, else as much of it, over the window's colour, as lets the text read. */
-export function quietPixel(palette: ThemePalette): (r: number, g: number, b: number) => Rgb {
+/** How much of a pixel a small stage shows, over the window's colour: all of it where the
+ * theme's text reads through the glass over it, else as much as lets it read. Shades eight
+ * apart share an answer, worked out once from the strongest of them. */
+export function quietShare(palette: ThemePalette): (r: number, g: number, b: number) => number {
   const pane = rgb(palette.background);
   const words = luminance(rgb(palette.foreground));
-  const reads = (art: Rgb) => {
-    const behind = luminance(throughGlass(pane, art));
-    const [over, under] = [Math.max(words, behind), Math.min(words, behind)];
-    return (over + 0.05) / (under + 0.05) >= READS;
+  const strongest = words > luminance(pane) ? 7 : 0;
+  const shares = new Float32Array(32 ** 3);
+  const work = (art: Rgb) => {
+    const reads = (share: number) => {
+      const shown = art.map((value, k) => lerp(pane[k] as number, value, share)) as unknown as Rgb;
+      const behind = luminance(throughGlass(pane, shown));
+      const [over, under] = [Math.max(words, behind), Math.min(words, behind)];
+      return (over + 0.05) / (under + 0.05) >= READS;
+    };
+    let share = 1;
+    while (share > LEAST && !reads(share)) share -= STEP;
+    return share;
   };
   return (r, g, b) => {
-    const art: Rgb = [r, g, b];
-    if (reads(art)) return art;
-    const kept = (share: number) =>
-      art.map((value, k) => Math.round(lerp(pane[k] as number, value, share))) as unknown as Rgb;
-    let share = 1 - STEP;
-    while (share > LEAST && !reads(kept(share))) share -= STEP;
-    return kept(share);
+    const at = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
+    let share = shares[at] as number;
+    if (!share) {
+      share = work([(r & 248) | strongest, (g & 248) | strongest, (b & 248) | strongest]);
+      shares[at] = share;
+    }
+    return share;
   };
 }
