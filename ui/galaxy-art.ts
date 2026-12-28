@@ -1,6 +1,7 @@
 import type { ThemePalette } from "@matter/sdk/window";
 import { pixelArt } from "@matter/ui";
 import { type Cover, createCovers, entry } from "./covers.ts";
+import { createGlimmers, createShine, type Glimmer } from "./galaxy-life.ts";
 import {
   ARMS,
   angularSpeed,
@@ -27,12 +28,13 @@ import {
   viewOf,
 } from "./galaxy-paint.ts";
 import { captionLines, paintText } from "./glyphs.ts";
+import { smooth } from "./noise.ts";
 import { compressed, fromCentre, SATELLITES } from "./satellites.ts";
 import { stageOf } from "./stage.ts";
 
 export { project, REPAINT, viewOf };
 
-const { hash, pick, rgb, seeded, threshold, valueNoise } = pixelArt;
+const { hash, pack, pick, rgb, seeded, threshold, valueNoise } = pixelArt;
 type Pixels = pixelArt.Pixels;
 
 /** CSS pixels per art pixel: as fine as the solar system's, so a dust lane
@@ -44,13 +46,22 @@ export const PIXEL = 4;
 const KNOTS = { slots: 90, life: 30, nebula: 6 } as const;
 /** Globular clusters on their tilted orbits round the halo. */
 const GLOBULARS = 44;
-/** Stars twinkling in the bar and bulge: how many, and how long each
- * twinkle lasts, in ticks, with its chance each time. */
-const SPARKLES = { count: 120, ticks: 3, chance: 0.07 } as const;
-/** Knots of new stars on the nuclear ring, flickering as they light. */
-const RING_KNOTS = { count: 14, radius: 0.62, ticks: 5, chance: 0.18 } as const;
-/** Ticks in one twinkle of the nucleus's spikes. */
-const NUCLEUS_TWINKLE = 22;
+/** Stars twinkling in the bar and bulge. */
+const SPARKLES = 120;
+/** Knots of new stars on the nuclear ring, glowing up as they light. */
+const RING_KNOTS = { count: 14, radius: 0.62 } as const;
+/** The lights that swell and fade: the sky's stars, the disc's countless ones, the
+ * bar's and the ring's, and every few minutes a supernova in an arm. */
+const GLIMMERS = {
+  sky: { salt: 0x1000000, every: 210, lasts: [16, 38], swells: 0.42, uneven: 1.3 },
+  disc: { salt: 0x2000000, every: 190, lasts: [16, 38], swells: 0.42, uneven: 1.4 },
+  bar: { salt: 0x3000000, every: 150, lasts: [14, 32], swells: 0.42, uneven: 1 },
+  ring: { salt: 0x4000000, every: 90, lasts: [20, 44], swells: 0.45, uneven: 0.8 },
+  supernova: { salt: 0x5000000, every: 1800, lasts: [260, 340], swells: 0.07, uneven: 0.2 },
+} as const satisfies Record<string, Glimmer>;
+/** For how many art pixels the sky has a star that glows now and then, too faint to
+ * see until it does, and the disc a place looked at for one. */
+const ROOM = { sky: 620, disc: 45 } as const;
 /** Which of two things on one pixel shows: the higher. Stars, globular
  * clusters and the satellite galaxies show only where they stand out from
  * the glow behind them. */
@@ -59,7 +70,6 @@ const LAYER = {
   globular: 3,
   satellite: 4,
   knot: 5,
-  sparkle: 6,
   fore: 7,
   sun: 9,
   label: 10,
@@ -145,7 +155,6 @@ interface Sparkle {
   along: number;
   across: number;
   height: number;
-  bright: boolean;
 }
 
 /** The disc's stars, the halo's globular clusters and the bar's twinkling
@@ -194,7 +203,7 @@ const population = (() => {
     }
     // Twinkling stars crowd the bar toward its middle and the bulge round it.
     const sparkles: Sparkle[] = [];
-    while (sparkles.length < SPARKLES.count) {
+    while (sparkles.length < SPARKLES) {
       const along = (next() * 2 - 1) * BAR.length * 1.05;
       const across = (next() * 2 - 1) * 1.6;
       const height = (next() * 2 - 1) * 0.6;
@@ -202,7 +211,9 @@ const population = (() => {
         Math.exp(-((Math.abs(along) / BAR.length) ** 2.6) * 1.6) * Math.exp(-((across / 0.8) ** 2));
       const inBulge = Math.exp(-Math.hypot(along / 1.4, across / 1.4));
       if (next() > Math.max(inBar, inBulge)) continue;
-      sparkles.push({ along, across, height, bright: next() < 0.3 });
+      sparkles.push({ along, across, height });
+      // One more draw, which keeps those after it in their places.
+      next();
     }
     made = { stars, globulars, sparkles };
     return made;
@@ -233,7 +244,8 @@ export function createGalaxy(scene: {
   const geometry = geometryOf(width, height);
   const { view } = geometry;
   // Softer on a small stage, where a window's words lie over it.
-  const tagInk = (stageOf(width, height).small ? layout.label : layout.tag).first;
+  const { small } = stageOf(width, height);
+  const tagInk = (small ? layout.label : layout.tag).first;
   const data = new Uint8ClampedArray(width * height * 4);
   const words = new Uint32Array(data.buffer);
   const covers = createCovers(width, height);
@@ -248,7 +260,26 @@ export function createGalaxy(scene: {
     return Math.hypot(ink[0] - ground[0], ink[1] - ground[1], ink[2] - ground[2]);
   });
 
+  // Each ink as bright as its own hue can be, which is what a light on it shines in.
+  const starlight = rgb(palette.bright_foreground);
+  const brightest = Array.from({ length: inkWords.length }, (_, place) => {
+    if (place === 0) return starlight;
+    const away = color(place).map((value, k) => value - (ground[k] as number));
+    const room = away.map((by, k) =>
+      by > 0 ? (255 - (ground[k] as number)) / by : by < 0 ? (ground[k] as number) / -by : 99,
+    );
+    const most = Math.min(...room);
+    return away.map((by, k) => {
+      const full = (ground[k] as number) + by * most;
+      return full + ((starlight[k] as number) - full) * 0.5;
+    });
+  });
+
   const base = new Uint8Array(width * height);
+  // Over a phone's bright places, where words have no contrast to spare, hardly any.
+  const calm = (pixel: number) =>
+    small ? 0.5 * (1 - smooth(40, 110, strength[base[pixel] as number] as number)) : 1;
+  const shine = createShine(width, height, calm, covers.dirty);
   const painting = new Uint8Array(geometry.pixels.length);
   // The halo is painted once; the disc, which turns, share by share.
   paintHalo(geometry, layout, painting);
@@ -256,18 +287,22 @@ export function createGalaxy(scene: {
     base[geometry.pixels[i] as number] = painting[i] as number;
 
   // The foreground stars never move, scattered over the stage in front of
-  // it all: their cover is laid once.
+  // it all: their cover is laid once. They glow now and then, as do more behind.
+  const skyStars: (readonly [number, number])[] = [];
   {
     const next = seeded(SEED ^ 0xf0e1);
     const { foreground: ink } = layout;
     for (let count = Math.round((width * height) / 2400); count > 0; count--) {
       const [x, y, kind] = [next() * width, next() * height, next()];
+      skyStars.push([x, y]);
       covers.add(
         kind > 0.8
           ? sprite(x, y, entry(LAYER.fore, ink.first + 2), entry(LAYER.fore, ink.first))
           : sprite(x, y, entry(LAYER.fore, ink.first + (kind > 0.4 ? 1 : 0))),
       );
     }
+    for (let count = Math.round((width * height) / ROOM.sky); count > 0; count--)
+      skyStars.push([next() * width, next() * height]);
   }
 
   // The satellite galaxies, faint, in the band between the disc and the
@@ -344,12 +379,13 @@ export function createGalaxy(scene: {
     }
   }
 
-  const { stars: starOrbits, globulars, sparkles } = population();
+  const { stars: starOrbits, globulars, sparkles: barStars } = population();
   // As many stars as suit the disc's size on this stage.
   const stars = starOrbits.slice(
     0,
     Math.round((Math.PI * DISC_EDGE ** 2 * view.scale ** 2 * view.sin) / 2600),
   );
+  const sparkles = barStars.slice(0, Math.round(SPARKLES * Math.min(1, (view.scale / 9) ** 2)));
   const starPlaces = stars.map((star) =>
     pick(star.kind > 0.5 ? layout.blueStars : layout.warmStars, star.kind ** 2, 0.5),
   );
@@ -357,10 +393,8 @@ export function createGalaxy(scene: {
   const starCovers: Cover[] = [];
   const knotCovers: Cover[] = [];
   const globularCovers: Cover[] = [];
-  const sparkleCovers: Cover[] = [];
   const sunCover: Cover[] = [];
   const nucleusCover: Cover[] = [];
-  const ringCovers: Cover[] = [];
   const labelCover: Cover[] = [];
   const armWeights = [1, 1, 0.8, 0.85, 0.5];
   const totalWeight = armWeights.reduce((sum, weight) => sum + weight, 0);
@@ -441,23 +475,8 @@ export function createGalaxy(scene: {
       entry(LAYER.globular, layout.globular.first),
     );
   };
-  /** A star of the bar twinkling at `tick`, turning with the bar at `time`. */
-  const sparkleCover = (sparkle: Sparkle, index: number, tick: number, time: number): Cover => {
-    const window = Math.floor((tick + index * 7) / SPARKLES.ticks);
-    if (hash(index + 0x51ab, window) >= SPARKLES.chance) return [];
-    const bar = BAR.angle + (time / PATTERN_PERIOD) * Math.PI * 2;
-    const [c, s] = [Math.cos(bar), Math.sin(bar)];
-    const px = sparkle.along * c - sparkle.across * s;
-    const py = sparkle.along * s + sparkle.across * c;
-    const [fx, fy] = project(view, Math.hypot(px, py), Math.atan2(py, px), sparkle.height);
-    const { sparkle: ink } = layout;
-    return sparkle.bright
-      ? sprite(fx, fy, entry(LAYER.sparkle, ink.first + 1), entry(LAYER.sparkle, ink.first))
-      : sprite(fx, fy, entry(LAYER.sparkle, ink.first + 1));
-  };
-  /** The nucleus at the bar's heart, its spikes reaching out two pixels or
-   * four and back, as the quasar's do in Sky. */
-  const nucleusAt = (tick: number): Cover => {
+  /** The nucleus at the bar's heart, with its spikes. */
+  const nucleusAt = (): Cover => {
     const [fx, fy] = project(view, 0, 0);
     const { nucleus: ink } = layout;
     const cover = sprite(
@@ -466,28 +485,71 @@ export function createGalaxy(scene: {
       entry(LAYER.fore + 1, ink.first + 3),
       entry(LAYER.fore + 1, ink.first + 2),
     );
-    const reach = Math.sin((tick / NUCLEUS_TWINKLE) * Math.PI * 2) > 0.2 ? 3 : 2;
-    for (let step = 2; step <= reach; step++)
+    for (const [dx, dy] of [
+      [2, 0],
+      [-2, 0],
+      [0, 2],
+      [0, -2],
+    ] as const) {
+      const pixel = at(fx + dx, fy + dy);
+      if (pixel >= 0) cover.push(pixel, entry(LAYER.fore + 1, ink.first + 1));
+    }
+    return cover;
+  };
+  const glows = {
+    sky: createGlimmers(GLIMMERS.sky, skyStars.length),
+    disc: createGlimmers(GLIMMERS.disc, Math.round((width * height) / ROOM.disc)),
+    bar: createGlimmers(GLIMMERS.bar, sparkles.length),
+    ring: createGlimmers(GLIMMERS.ring, RING_KNOTS.count),
+    supernova: createGlimmers(GLIMMERS.supernova, 1),
+  };
+  /** Lights what glimmers at `tick`, the bar's stars and ring where they are at `time`. */
+  const glimmer = (tick: number, time: number) => {
+    shine.clear();
+    glows.sky(tick, (n, _, light) => {
+      const [x, y] = skyStars[n] as readonly [number, number];
+      shine.point(x, y, light);
+    });
+    glows.disc(tick, (n, turn, light) => {
+      const x = Math.floor(hash(n, turn) * width);
+      const y = Math.floor(hash(n + 0x9e37, turn) * height);
+      // As strong as what is there has light.
+      const under = strength[base[y * width + x] as number] as number;
+      shine.point(x, y, 0.95 * light * smooth(20, 110, under));
+    });
+    const pattern = (time / PATTERN_PERIOD) * Math.PI * 2;
+    const [c, s] = [Math.cos(BAR.angle + pattern), Math.sin(BAR.angle + pattern)];
+    glows.bar(tick, (n, _, light) => {
+      const { along, across, height: up } = sparkles[n] as Sparkle;
+      const [px, py] = [along * c - across * s, along * s + across * c];
+      const [x, y] = project(view, Math.hypot(px, py), Math.atan2(py, px), up);
+      shine.point(x, y, 0.9 * light, layout.sparkle.first + 1);
+    });
+    glows.ring(tick, (n, _, light) => {
+      const angle = (n / RING_KNOTS.count) * Math.PI * 2 + pattern;
+      const [x, y] = project(view, RING_KNOTS.radius, angle);
+      shine.point(x, y, light, layout.sparkle.first + 3);
+    });
+    // The nucleus's spikes reach out and draw back, never twice alike.
+    const [hx, hy] = project(view, 0, 0);
+    const now = (tick % 1e6) * Math.PI * 2;
+    const breath = 0.5 + 0.28 * Math.sin(now / 53) + 0.22 * Math.sin(now / 31.7);
+    for (const step of [2, 3])
       for (const [dx, dy] of [
         [step, 0],
         [-step, 0],
         [0, step],
         [0, -step],
-      ] as const) {
-        const pixel = at(fx + dx, fy + dy);
-        if (pixel >= 0) cover.push(pixel, entry(LAYER.fore + 1, ink.first + (step === 2 ? 1 : 0)));
-      }
-    return cover;
-  };
-  /** A knot of the nuclear ring at `tick`, lit or not, turning with the bar. */
-  const ringKnotAt = (index: number, tick: number, time: number): Cover => {
-    const window = Math.floor((tick + index * 11) / RING_KNOTS.ticks);
-    const lit = hash(index + 0x77e1, window);
-    if (lit >= RING_KNOTS.chance) return [];
-    const angle = (index / RING_KNOTS.count) * Math.PI * 2 + (time / PATTERN_PERIOD) * Math.PI * 2;
-    const [fx, fy] = project(view, RING_KNOTS.radius, angle);
-    const { sparkle: ink } = layout;
-    return sprite(fx, fy, entry(LAYER.sparkle, ink.first + (lit < RING_KNOTS.chance / 3 ? 3 : 2)));
+      ] as const)
+        shine.point(hx + dx, hy + dy, (step === 2 ? 0.7 : 0.5) * breath, layout.nucleus.first, 0);
+    // Somewhere along one of the two great arms, and carried round with it.
+    glows.supernova(tick, (_, turn, light) => {
+      const arm = ARMS.filter(({ weight }) => weight === 1)[turn % 2];
+      if (!arm) return;
+      const beta = arm.from - (0.15 + 0.7 * hash(turn, 0x51ab)) * (arm.from - arm.to);
+      const [x, y] = project(view, radiusAt(arm, beta), beta + pattern);
+      shine.point(x, y, 1.3 * light, layout.foreground.first + 2, 4);
+    });
   };
   /** Text as a cover, with a dark outline so it reads over the arms. */
   const textCover = (text: string, x: number, y: number, place: number, outline: boolean) => {
@@ -545,7 +607,17 @@ export function createGalaxy(scene: {
       return (strength[value & 255] as number) > (strength[under] as number);
     });
     const place = best ? best & 255 : under;
-    words[pixel] = place ? (inkWords[place] as number) : 0;
+    const light = shine.share[pixel] as number;
+    // Nothing glimmers over the Sun's mark or a word.
+    if (light === 0 || best >> 8 >= LAYER.sun) {
+      words[pixel] = place ? (inkWords[place] as number) : 0;
+      return;
+    }
+    const from = place ? color(place) : ground;
+    const to = brightest[(shine.hue[pixel] as number) || place] as readonly number[];
+    const channel = (k: number) =>
+      Math.round((from[k] as number) + ((to[k] as number) - (from[k] as number)) * light);
+    words[pixel] = pack([channel(0), channel(1), channel(2)]);
   };
 
   /** The tick each share of the painting was last painted for. */
@@ -586,12 +658,8 @@ export function createGalaxy(scene: {
       globulars.forEach((globular, index) => {
         covers.move(globularCovers, index, globularCover(globular, time));
       });
-      sparkles.forEach((sparkle, index) => {
-        covers.move(sparkleCovers, index, sparkleCover(sparkle, index, tick, time));
-      });
-      covers.move(nucleusCover, 0, nucleusAt(tick));
-      for (let index = 0; index < RING_KNOTS.count; index++)
-        covers.move(ringCovers, index, ringKnotAt(index, tick, time));
+      covers.move(nucleusCover, 0, nucleusAt());
+      glimmer(tick, time);
       covers.move(sunCover, 0, sunCoverAt(time));
       const lines = compact
         ? []

@@ -1,13 +1,19 @@
 import type { ThemePalette } from "@matter/sdk/window";
 import { pixelArt } from "@matter/ui";
+import { createGlimmers, type Glimmer } from "./galaxy-life.ts";
 
 const { colored, hash, inkList, mix, pick, rgb, seeded, threshold, tinter, valueNoise } = pixelArt;
 type Pixels = pixelArt.Pixels;
 type Rgb = pixelArt.Rgb;
 
-// A star glimmers for `ticks` ticks at a time, with this chance each time;
-// about one star a second across a laptop-sized sky.
-const GLIMMER = { ticks: 4, chance: 0.0015 } as const;
+/** A star swells and fades over two to five seconds, about once in two minutes. */
+const GLIMMER = {
+  salt: 0x6000000,
+  every: 900,
+  lasts: [16, 38],
+  swells: 0.42,
+  uneven: 1,
+} as const satisfies Glimmer;
 /** The galaxy band's half width in art pixels, how far along it its core
  * widens it, and the nucleus there, in art pixels along and across the band:
  * a bulge of light round a brighter heart. */
@@ -81,7 +87,7 @@ export interface SkyChange {
 
 export interface Starfield {
   pixels: Pixels;
-  /** The star pixels that change at `tick`: glimmers that start or end. Any
+  /** The star pixels that change at `tick`, as glimmers swell and fade. Any
    * integer tick works; ending a glimmer restores the painted color. */
   glimmer(tick: number): SkyChange[];
 }
@@ -182,7 +188,7 @@ interface Drawing {
   /** Each pixel's ink, row by row. */
   places: Uint8Array;
   /** Each star's glimmer: the pixels it lights and the ink of each. */
-  stars: { seed: number; offset: number; lit: (readonly [number, number, number])[] }[];
+  stars: { lit: (readonly [number, number, number])[] }[];
 }
 
 function draw(layout: Layout, width: number, height: number, field: Field): Drawing {
@@ -271,9 +277,10 @@ function draw(layout: Layout, width: number, height: number, field: Field): Draw
       put(x, y, pick(layout.stars, kind / 0.9, 0.5));
       lit.push([x, y, layout.glimmerStar.first]);
     }
+    // Two more draws, which keep the stars after it in their places.
+    next();
+    next();
     stars.push({
-      seed: Math.floor(next() * 4294967296),
-      offset: Math.floor(next() * GLIMMER.ticks),
       lit: lit.filter(([px, py]) => px >= 0 && py >= 0 && px < width && py < height),
     });
   }
@@ -311,22 +318,32 @@ export function createStarfield(
 ): Starfield {
   const { layout, words, color } = inks(palette);
   const { places, stars } = drawn(layout, width, height, field);
-  // This field's own, though its drawing is shared.
-  const shown = new Uint8Array(stars.length);
+  const glimmers = createGlimmers(GLIMMER, stars.length);
+  /** The stars alight at the last tick. */
+  let alight = new Set<number>();
   return {
     pixels: { width, height, data: new Uint8ClampedArray(colored(places, words).buffer) },
     glimmer(tick) {
       const changes: SkyChange[] = [];
-      stars.forEach(({ seed, offset, lit }, index) => {
-        const on = hash(seed, Math.floor((tick + offset) / GLIMMER.ticks)) < GLIMMER.chance ? 1 : 0;
-        if (on === shown[index]) return;
-        shown[index] = on;
-        // Ending restores the painted ink, which a neighbour's may have covered.
-        for (const [x, y, place] of lit) {
-          const shown = on ? place : (places[y * width + x] as number);
-          changes.push({ x, y, color: color(shown), ...(shown === 0 ? { clear: true } : {}) });
+      const now = new Set<number>();
+      const show = (star: number, light: number) => {
+        for (const [x, y, place] of stars[star]?.lit ?? []) {
+          // Ending restores the painted ink, which a neighbour's may have covered.
+          const under = places[y * width + x] as number;
+          const [from, to] = [color(under), color(place)];
+          const mixed = from.map((value, k) =>
+            Math.round(value + ((to[k] as number) - value) * light),
+          ) as unknown as Rgb;
+          const isClear = under === 0 && light === 0;
+          changes.push({ x, y, color: mixed, ...(isClear ? { clear: true } : {}) });
         }
+      };
+      glimmers(tick, (star, _, light) => {
+        now.add(star);
+        show(star, light);
       });
+      for (const star of alight) if (!now.has(star)) show(star, 0);
+      alight = now;
       return changes;
     },
   };

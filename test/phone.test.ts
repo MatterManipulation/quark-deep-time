@@ -1,11 +1,13 @@
 // A phone's stage is small, and held upright tall and narrow: each picture is
 // whole there and composed for it.
 import { expect, test } from "vitest";
-import { collisionTime, sceneAt } from "../ui/andromeda-model.ts";
+import { createAndromeda, PIXEL as FINE } from "../ui/andromeda-art.ts";
+import { RADIUS, viewAt } from "../ui/andromeda-view.ts";
 import { createGalaxy, SUN_TAG, viewOf } from "../ui/galaxy-art.ts";
 import { inks } from "../ui/galaxy-paint.ts";
 import { paintText } from "../ui/glyphs.ts";
 import { onStage, stageOf } from "../ui/stage.ts";
+import { whenAhead } from "./fixtures/clock.ts";
 import { tokyoNight } from "./fixtures/palettes.ts";
 
 const PIXEL = 4;
@@ -19,6 +21,10 @@ const PHONES = [
   [780, 360],
 ] as const;
 const sized = PHONES.map(([w, h]) => [`${w} × ${h}`, w / PIXEL, Math.ceil(h / PIXEL)] as const);
+/** The same in Andromeda's finer pixels. */
+const fine = PHONES.map(
+  ([w, h]) => [`${w} × ${h}`, Math.ceil(w / FINE), Math.ceil(h / FINE)] as const,
+);
 const upright = sized.filter(([, width, height]) => height > width);
 
 test.each(upright)(
@@ -63,27 +69,21 @@ test.each(sized)("%s: the Sun's tag never covers the Galaxy's heart", (_, width,
   }
 });
 
-test.each(sized)("%s: Andromeda starts large enough to read as a galaxy", (_, width, height) => {
-  const { field, andromeda } = sceneAt(0);
-  const stage = stageOf(width, height);
-  const long = 2 * (andromeda.halfLength / field) * stage.unit;
-  expect(long).toBeGreaterThan(Math.min(width, height) * 0.3);
+test.each(fine)("%s: Andromeda starts large enough to read as a galaxy", (_, width, height) => {
+  const long = 2 * RADIUS * viewAt(0).m31.scale * stageOf(width, height, FINE).unit;
+  expect(long).toBeGreaterThan(Math.min(width, height) * 0.6);
 });
 
-test.each(sized)(
+test.each(fine)(
   "%s: both galaxies' cores stay on the stage from pass to merger",
   (_, width, height) => {
-    const stage = stageOf(width, height);
-    for (let hour = 0; hour < 24; hour += 0.1) {
-      const scene = sceneAt(collisionTime(STARTED + hour * HOUR, STARTED));
-      const cores = [
-        scene.andromeda,
-        ...(scene.milkyWay.core.glow > 0.3 ? [scene.milkyWay.core] : []),
-      ];
-      for (const core of cores) {
-        const [x, y] = onStage(stage, core.x / scene.field, core.y / scene.field);
-        const room = Math.min(x, y, width - x, height - y);
-        expect(room, `${hour.toFixed(1)} h`).toBeGreaterThan(12);
+    const stage = stageOf(width, height, FINE);
+    for (let time = 0; time < 23; time += 0.05) {
+      const { m31, milkyWay } = viewAt(time);
+      // Ours shows as a galaxy once we have been flung out of it.
+      for (const core of time > 4.1 ? [m31, milkyWay] : [m31]) {
+        const [x, y] = onStage(stage, core.x, core.y);
+        expect(Math.min(x, y, width - x, height - y), time.toFixed(2)).toBeGreaterThan(10);
       }
     }
   },
@@ -101,4 +101,28 @@ test("an upright phone turns the sky, never mirrors it", () => {
     // y a quarter turn on from x, as on a desktop (a mirror would flip the sign).
     expect((xx - ox) * (yy - oy) - (xy - oy) * (yx - ox)).toBeLessThan(0);
   }
+});
+
+test("Triangulum's shells are as faint on a phone as on a wide stage", () => {
+  /** How much light they leave on the stage once they all show, against just before. */
+  const added = (width: number, height: number) => {
+    const art = createAndromeda({
+      palette: tokyoNight,
+      width,
+      height,
+      titleRowEnd: 0,
+      compact: true,
+      tickMs: TICK_MS,
+    });
+    const light = [7.76, 8.95].map((gyr) => {
+      art.draw(whenAhead(gyr) / TICK_MS, true);
+      return art.pixels.data.reduce((sum, value, k) => (k % 4 === 3 ? sum : sum + value), 0);
+    }) as [number, number];
+    return (light[1] - light[0]) / (width * height * 3);
+  };
+  const [, width, height] = fine[0] as (typeof fine)[number];
+  const wide = added(576, 360);
+  expect(wide).toBeGreaterThan(1);
+  expect(wide).toBeLessThan(12);
+  expect(added(width, height)).toBeLessThan(2 * wide);
 });

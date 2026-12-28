@@ -4,7 +4,7 @@ Deep time takes these from other projects.
 
 ## Lucide
 
-Deep time's icon are Lucide's (https://lucide.dev, lucide-react 0.577.0), drawn as Matter draws its own.
+Deep time's icon is Lucide's (https://lucide.dev, lucide-react 0.577.0), drawn as Matter draws its own.
 
 ```
 ISC License

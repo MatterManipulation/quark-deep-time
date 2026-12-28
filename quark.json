@@ -1,9 +1,9 @@
 {
   "id": "deep-time",
   "title": "Deep time",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "kit": "2026.11.30.14",
-  "description": "Two animated backgrounds, of the Milky Way and Andromeda, and three themes.",
+  "description": "Nine animated backgrounds where ages pass in a day, and three themes.",
   "backgrounds": [
     {
       "name": "galactic-year",
@@ -12,6 +12,34 @@
     {
       "name": "andromeda",
       "title": "Andromeda"
+    },
+    {
+      "name": "cosmic-web",
+      "title": "Cosmic web"
+    },
+    {
+      "name": "quasar",
+      "title": "Quasar"
+    },
+    {
+      "name": "star-nursery",
+      "title": "Star nursery"
+    },
+    {
+      "name": "new-worlds",
+      "title": "New worlds"
+    },
+    {
+      "name": "supernova",
+      "title": "Supernova"
+    },
+    {
+      "name": "birth-of-the-moon",
+      "title": "Birth of the Moon"
+    },
+    {
+      "name": "island",
+      "title": "Island"
     }
   ],
   "guides": [
@@ -20,12 +48,16 @@
       "body": "Settings → Appearance → **Background**, then its theme under **Theme**: **Galactic year** goes with **Dust Lane**, **Andromeda** with **Old Light**. The pixel captions use sentence case, such as “In 1 million years”, and are left out on a phone, where the window's head fills the top row."
     },
     {
+      "title": "Worth looking up for",
+      "body": "Most of a day is quiet. The great moments come around **17:00**: Andromeda passes our galaxy, a world strikes the young Earth in Birth of the Moon, Supernova's star breaks open, Quasar's jets break out, two clusters meet in Cosmic web, Star nursery's greatest star is born, and Island's volcano breaks the sea.\n\nStar nursery also has a new star almost every hour."
+    },
+    {
       "title": "Galactic year",
       "body": "The Sun makes one orbit of the Milky Way over a day, starting where it is today. Inner stars overtake it and outer stars fall behind. The bar and spiral arms turn together. The corner shows the years ahead, and the view resets at midnight."
     },
     {
       "title": "Andromeda",
-      "body": "Andromeda grows in our sky as it approaches the Milky Way. The galaxies pass after about four hours and merge by ten, leaving a new night sky. Triangulum later falls into the remnant. The corner shows the years ahead, and the view resets at midnight."
+      "body": "The story follows your computer's clock. At four in the morning it is today's sky. Andromeda grows through the working day, and at about five the galaxies pass and draw each other out into long tails of stars. They fall back together in the evening and are one by half past ten. In the night Triangulum leaves shells of stars round the new galaxy, a dwarf galaxy is drawn out into a stream, and the dust clears. The corner shows the years ahead."
     }
   ]
 }

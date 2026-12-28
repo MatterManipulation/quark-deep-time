@@ -146,13 +146,13 @@ test("a galaxy drawn tick by tick looks the same as one painted fresh at that mo
   const { width, height } = running.pixels;
   expect(running.draw(start)).toEqual([{ x: 0, y: 0, width, height }]);
   // A tick later only a few pixels have changed: stars that crossed one, a
-  // share of the painting, the bar's twinkles.
+  // share of the painting, and the lights that swell and fade.
   const words = new Uint32Array(running.pixels.data.buffer);
   const before = words.slice();
   running.draw(start + 1);
-  expect(words.filter((word, i) => word !== before[i]).length).toBeLessThan(120);
+  expect(words.filter((word, i) => word !== before[i]).length).toBeLessThan((width * height) / 200);
   // Twelve minutes of ticks, two million years: stars move, the painting is
-  // repainted many times over, nebulae kindle and fade, the bar twinkles.
+  // repainted many times over, nebulae kindle and fade, stars glimmer.
   let tick = start + 1;
   for (; tick < start + (12 * 60_000) / TICK_MS; tick += 11) running.draw(tick);
   const fresh = galaxy();
@@ -170,7 +170,7 @@ test("a whole round of repainting the arms changes only their edges, not the dis
   for (let tick = start + 1; tick <= start + REPAINT; tick++) galaxy.draw(tick);
   const changed = words.filter((word, i) => word !== before[i]).length;
   expect(changed).toBeGreaterThan(0);
-  // Its edges and twinkles, a few per cent of the stage, never the whole disc.
+  // Its edges and glimmers, a few per cent of the stage, never the whole disc.
   expect(changed).toBeLessThan((STAGE.width * STAGE.height) / 15);
 });
 

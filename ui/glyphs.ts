@@ -93,12 +93,15 @@ export interface CaptionLine {
  * title row's room ending at `end`: one line in the title row, ending
  * `LABEL.right` before `end`, when it fits right of Matter's mark; else
  * below the mark, right-aligned, as many words to a line as the stage holds,
- * so the whole caption stays on the stage at any width. */
-export function captionLines(text: string, end: number, width: number): CaptionLine[] {
+ * so the whole caption stays on the stage at any width. `pixel` is how many CSS
+ * pixels an art pixel is; the mark and the top are measured in fours. */
+export function captionLines(text: string, end: number, width: number, pixel = 4): CaptionLine[] {
+  const [half, bottom, top] = [MARK.half, MARK.bottom, LABEL.top].map((size) =>
+    Math.ceil((size * 4) / pixel),
+  ) as [number, number, number];
   const right = end - LABEL.right;
   const one = paintText(text, 1).width;
-  if (right - one >= Math.ceil(width / 2) + MARK.half)
-    return [{ text, x: right - one, y: LABEL.top }];
+  if (right - one >= Math.ceil(width / 2) + half) return [{ text, x: right - one, y: top }];
   const room = right - LABEL.right;
   const lines: string[] = [];
   for (const word of text.split(" ")) {
@@ -110,7 +113,7 @@ export function captionLines(text: string, end: number, width: number): CaptionL
   return lines.map((line, index) => ({
     text: line,
     x: Math.max(0, right - paintText(line, 1).width),
-    y: MARK.bottom + 2 + index * 7,
+    y: bottom + 2 + index * 7,
   }));
 }
 
